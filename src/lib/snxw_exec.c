@@ -1,0 +1,903 @@
+/*
+ * snxw_exec.c - the resumable interpreter (spec 2.0 section 4.4
+ * "Instructions"; design.md section 4).
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (C) 2026 RetroCore Labs
+ *
+ * The interpreter runs the validated instruction bytes directly. Every
+ * piece of state is in the SnxwInstance: the value stack (locals and
+ * operands of every frame), the frame stack and the label stack. The loop
+ * keeps copies of pc and the stack top in C locals for speed and writes
+ * them back (SYNC) before it returns or calls anything that looks at the
+ * instance. A wasm call pushes a frame and the same loop goes on: there is
+ * no C recursion, so the C stack does not grow with the program.
+ *
+ * Budget: one unit per instruction executed. When the budget is used up
+ * the loop returns SNXW_RUN_BUDGET with pc at the next instruction, and
+ * the next snxw_run starts exactly there.
+ *
+ * The code was validated (snxw_vbody.c), so immediates are read here
+ * without bounds checks: a validated body always ends with its 0x0B
+ * inside the module buffer, and every LEB128 number in it is well formed.
+ */
+#include <stdlib.h>
+#include <string.h>
+
+#include "snxw_engine_internal.h"
+
+/* Unchecked LEB128 readers for validated code (spec 5.2.2). */
+static uint64_t rd_uleb(const uint8_t *b, size_t *pc)
+{
+    uint64_t v = 0;
+    unsigned shift = 0;
+    uint8_t byte;
+
+    do
+    {
+        byte = b[(*pc)++];
+        v |= (uint64_t)(byte & 0x7Fu) << shift;
+        shift += 7;
+    } while ((byte & 0x80u) != 0 && shift < 64);
+    return v;
+}
+
+static int64_t rd_sleb(const uint8_t *b, size_t *pc)
+{
+    uint64_t v = 0;
+    unsigned shift = 0;
+    uint8_t byte;
+
+    do
+    {
+        byte = b[(*pc)++];
+        v |= (uint64_t)(byte & 0x7Fu) << shift;
+        shift += 7;
+    } while ((byte & 0x80u) != 0 && shift < 64);
+    if (shift < 64 && (byte & 0x40u) != 0)
+    {
+        v |= ~(uint64_t)0 << shift; /* sign-extend */
+    }
+    return (int64_t)v;
+}
+
+static uint32_t rd_u32(const uint8_t *b, size_t *pc)
+{
+    return (uint32_t)rd_uleb(b, pc);
+}
+
+/* Parameter and result counts of a block type at *pc (spec 5.4.1). */
+static void rd_blocktype(const SnxwModule *m, size_t *pc, uint32_t *np, uint32_t *nr)
+{
+    uint8_t b = m->bytes[*pc];
+
+    if (b == 0x40)
+    {
+        (*pc)++;
+        *np = 0;
+        *nr = 0;
+    }
+    else if (b >= 0x6F && b <= 0x7F && (b >= 0x7B || b <= 0x70))
+    {
+        (*pc)++;
+        *np = 0;
+        *nr = 1;
+    }
+    else
+    {
+        int64_t idx = rd_sleb(m->bytes, pc);
+
+        *np = m->types[idx].param_count;
+        *nr = m->types[idx].result_count;
+    }
+}
+
+/* Side-table entry of the block or if whose opcode is at `pc`. */
+static const SnxwCtl *find_ctl(const SnxwFuncMeta *fm, size_t pc)
+{
+    uint32_t lo = 0;
+    uint32_t hi = fm->ctl_count;
+
+    while (lo < hi)
+    {
+        uint32_t mid = lo + (hi - lo) / 2u;
+
+        if (fm->ctl[mid].pc < pc)
+        {
+            lo = mid + 1u;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return &fm->ctl[lo]; /* always present: the validator made one for each */
+}
+
+/* Two function types are equal when params and results match (4.4.8). */
+static bool same_type(const SnxwFuncType *a, const SnxwFuncType *b)
+{
+    return a->param_count == b->param_count && a->result_count == b->result_count &&
+           (a->param_count == 0 || memcmp(a->params, b->params, a->param_count) == 0) &&
+           (a->result_count == 0 || memcmp(a->results, b->results, a->result_count) == 0);
+}
+
+static int set_trap(SnxwInstance *inst, int code)
+{
+    inst->state = SNXW_ST_TRAP;
+    inst->trap = code;
+    return SNXW_ST_TRAP;
+}
+
+/* Call a host function with its arguments on top of the value stack. */
+static int enter_host(SnxwInstance *inst, uint32_t func, const SnxwFuncType *ft)
+{
+    const SnxwHostFunc *hf = inst->host_funcs[func];
+    uint32_t base = inst->value_top - ft->param_count;
+    int ans = hf->fn(hf->user, inst, inst->values + base, inst->scratch);
+    uint32_t i;
+
+    inst->value_top = base;
+    if (ans == SNXW_HOST_DONE)
+    {
+        for (i = 0; i < ft->result_count; i++)
+        {
+            inst->values[inst->value_top++] = inst->scratch[i];
+        }
+        return SNXW_ST_READY;
+    }
+    if (ans == SNXW_HOST_PARK)
+    {
+        inst->park_results = ft->result_count;
+        inst->state = SNXW_ST_PARKED;
+        return SNXW_ST_PARKED;
+    }
+    return set_trap(inst, SNXW_TRAP_HOST);
+}
+
+int snxw_enter(SnxwInstance *inst, uint32_t func)
+{
+    const SnxwModule *m = inst->mod;
+    const struct SnxwMeta *mt = inst->meta;
+    const SnxwFuncType *ft = &m->types[mt->func_types[func]];
+    const SnxwFuncMeta *fm;
+    SnxwFrame *fr;
+    uint32_t base;
+
+    if (func < mt->import_funcs)
+    {
+        return enter_host(inst, func, ft);
+    }
+    fm = &mt->funcs[func - mt->import_funcs];
+    base = inst->value_top - ft->param_count;
+    /* every stack limit is checked once here, from the validator's maxima,
+     * so the instructions of the body need no checks of their own */
+    if (inst->frame_top >= inst->cfg.max_frames ||
+        (uint64_t)base + fm->local_count + fm->max_height > inst->cfg.max_value_slots ||
+        (uint64_t)inst->label_top + fm->max_depth > inst->cfg.max_labels)
+    {
+        return set_trap(inst, SNXW_TRAP_STACK_EXHAUSTED);
+    }
+    /* declared locals start at zero (spec 4.4.10 invocation, default values) */
+    memset(inst->values + inst->value_top, 0,
+           (size_t)(fm->local_count - ft->param_count) * sizeof(uint64_t));
+    fr = &inst->frames[inst->frame_top++];
+    fr->func = func;
+    fr->pc = m->codes[func - mt->import_funcs].code.offset;
+    fr->locals_base = base;
+    fr->label_base = inst->label_top;
+    fr->arity = ft->result_count;
+    inst->value_top = base + fm->local_count;
+    return SNXW_ST_READY;
+}
+
+/* Effective address check for an access of `size` bytes (spec 4.4.7):
+ * computed in 64 bits so address + offset cannot wrap. */
+static uint8_t *mem_at(SnxwInstance *inst, uint32_t addr, uint32_t offset, uint32_t size)
+{
+    uint64_t ea = (uint64_t)addr + offset;
+
+    if (ea + size > inst->mem_size)
+    {
+        return NULL;
+    }
+    return inst->mem + ea;
+}
+
+/* Loads 0x28-0x35. Returns a trap code; the value replaces the address. */
+static int do_load(SnxwInstance *inst, uint8_t op, uint32_t offset, uint64_t *slot)
+{
+    static const uint8_t size[14] = {4, 8, 4, 8, 1, 1, 2, 2, 1, 1, 2, 2, 4, 4};
+    unsigned k = (unsigned)(op - 0x28u);
+    const uint8_t *p = mem_at(inst, (uint32_t)*slot, offset, size[k]);
+    uint64_t v = 0;
+
+    if (p == NULL)
+    {
+        return SNXW_TRAP_MEMORY_OOB;
+    }
+    memcpy(&v, p, size[k]); /* little-endian host, checked in the header */
+    switch (op)
+    {
+    case 0x2C: v = (uint32_t)(int32_t)(int8_t)(uint8_t)v; break;
+    case 0x2E: v = (uint32_t)(int32_t)(int16_t)(uint16_t)v; break;
+    case 0x30: v = (uint64_t)(int64_t)(int8_t)(uint8_t)v; break;
+    case 0x32: v = (uint64_t)(int64_t)(int16_t)(uint16_t)v; break;
+    case 0x34: v = (uint64_t)(int64_t)(int32_t)(uint32_t)v; break;
+    default: break; /* unsigned and full-width loads: already zero-extended */
+    }
+    *slot = v;
+    return SNXW_TRAP_NONE;
+}
+
+/* Stores 0x36-0x3E: value v at address addr. */
+static int do_store(SnxwInstance *inst, uint8_t op, uint32_t offset, uint32_t addr, uint64_t v)
+{
+    static const uint8_t size[9] = {4, 8, 4, 8, 1, 2, 1, 2, 4};
+    unsigned k = (unsigned)(op - 0x36u);
+    uint8_t *p = mem_at(inst, addr, offset, size[k]);
+
+    if (p == NULL)
+    {
+        return SNXW_TRAP_MEMORY_OOB;
+    }
+    memcpy(p, &v, size[k]);
+    return SNXW_TRAP_NONE;
+}
+
+/* memory.grow (spec 4.4.7.11): returns the old page count or -1. */
+static uint32_t do_grow(SnxwInstance *inst, uint32_t n)
+{
+    uint32_t old = inst->mem_pages;
+    uint64_t pages = (uint64_t)old + n;
+    uint8_t *p;
+
+    if (pages > inst->mem_max)
+    {
+        return 0xFFFFFFFFu;
+    }
+    if (n == 0)
+    {
+        return old;
+    }
+    p = realloc(inst->mem, (size_t)(pages * SNXW_PAGE_SIZE));
+    if (p == NULL)
+    {
+        return 0xFFFFFFFFu; /* the spec lets grow fail at any time */
+    }
+    memset(p + inst->mem_size, 0, (size_t)(pages * SNXW_PAGE_SIZE - inst->mem_size));
+    inst->mem = p;
+    inst->mem_pages = (uint32_t)pages;
+    inst->mem_size = pages * SNXW_PAGE_SIZE;
+    return old;
+}
+
+/* table.grow (spec 4.4.6.6): returns the old size or -1. */
+static uint32_t table_grow(SnxwTableInst *t, uint32_t n, uint64_t ref)
+{
+    uint32_t old = t->size;
+    uint64_t size = (uint64_t)old + n;
+    uint64_t *p;
+    uint32_t i;
+
+    if (size > t->max)
+    {
+        return 0xFFFFFFFFu;
+    }
+    if (n == 0)
+    {
+        return old;
+    }
+    p = realloc(t->refs, (size_t)size * sizeof(uint64_t));
+    if (p == NULL)
+    {
+        return 0xFFFFFFFFu;
+    }
+    for (i = old; i < size; i++)
+    {
+        p[i] = ref;
+    }
+    t->refs = p;
+    t->size = (uint32_t)size;
+    return old;
+}
+
+/* Bulk memory 0xFC 8-11 (spec 4.4.7). Pops its operands from vs/sp. */
+static int bulk_memory(SnxwInstance *inst, uint32_t sub, const uint8_t *code, size_t *pc,
+                       uint64_t *vs, uint32_t *sp)
+{
+    uint32_t x = 0;
+    uint64_t n;
+    uint64_t s;
+    uint64_t d;
+
+    if (sub == 8 || sub == 9)
+    {
+        x = rd_u32(code, pc);
+    }
+    if (sub == 9) /* data.drop */
+    {
+        inst->data_dropped[x] = true;
+        return SNXW_TRAP_NONE;
+    }
+    *pc += (sub == 10) ? 2u : 1u; /* the 0x00 memory index bytes */
+    n = (uint32_t)vs[--*sp];
+    s = (uint32_t)vs[--*sp]; /* memory.fill: the byte value */
+    d = (uint32_t)vs[--*sp];
+    if (sub == 8)
+    {
+        const SnxwData *seg = &inst->mod->datas[x];
+        uint64_t len = inst->data_dropped[x] ? 0u : seg->bytes.length;
+
+        if (s + n > len || d + n > inst->mem_size)
+        {
+            return SNXW_TRAP_MEMORY_OOB;
+        }
+        if (n != 0)
+        {
+            memcpy(inst->mem + d, inst->mod->bytes + seg->bytes.offset + s, (size_t)n);
+        }
+        return SNXW_TRAP_NONE;
+    }
+    if (sub == 10)
+    {
+        if (s + n > inst->mem_size || d + n > inst->mem_size)
+        {
+            return SNXW_TRAP_MEMORY_OOB;
+        }
+        if (n != 0)
+        {
+            memmove(inst->mem + d, inst->mem + s, (size_t)n);
+        }
+        return SNXW_TRAP_NONE;
+    }
+    if (d + n > inst->mem_size)
+    {
+        return SNXW_TRAP_MEMORY_OOB;
+    }
+    if (n != 0)
+    {
+        memset(inst->mem + d, (int)(s & 0xFFu), (size_t)n);
+    }
+    return SNXW_TRAP_NONE;
+}
+
+/* Table instructions 0xFC 12-17 (spec 4.4.6). */
+static int bulk_table(SnxwInstance *inst, uint32_t sub, const uint8_t *code, size_t *pc,
+                      uint64_t *vs, uint32_t *sp)
+{
+    uint32_t x = rd_u32(code, pc);
+    uint32_t y = (sub == 12 || sub == 14) ? rd_u32(code, pc) : 0u;
+    uint64_t n;
+    uint64_t s;
+    uint64_t d;
+
+    if (sub == 13) /* elem.drop */
+    {
+        inst->elems[x].count = 0;
+        return SNXW_TRAP_NONE;
+    }
+    if (sub == 16) /* table.size */
+    {
+        vs[(*sp)++] = inst->tables[x].size;
+        return SNXW_TRAP_NONE;
+    }
+    if (sub == 15) /* table.grow */
+    {
+        uint32_t cnt = (uint32_t)vs[--*sp];
+        uint64_t ref = vs[--*sp];
+
+        vs[(*sp)++] = table_grow(&inst->tables[x], cnt, ref);
+        return SNXW_TRAP_NONE;
+    }
+    n = (uint32_t)vs[--*sp];
+    s = vs[--*sp]; /* table.fill: the reference */
+    d = (uint32_t)vs[--*sp];
+    if (sub == 17)
+    {
+        SnxwTableInst *t = &inst->tables[x];
+
+        if (d + n > t->size)
+        {
+            return SNXW_TRAP_TABLE_OOB;
+        }
+        while (n-- > 0)
+        {
+            t->refs[d++] = s;
+        }
+        return SNXW_TRAP_NONE;
+    }
+    s = (uint32_t)s;
+    if (sub == 12) /* table.init x=elem y=table */
+    {
+        const SnxwElemInst *e = &inst->elems[x];
+        SnxwTableInst *t = &inst->tables[y];
+
+        if (s + n > e->count || d + n > t->size)
+        {
+            return SNXW_TRAP_TABLE_OOB;
+        }
+        if (n != 0)
+        {
+            memcpy(t->refs + d, e->refs + s, (size_t)n * sizeof(uint64_t));
+        }
+        return SNXW_TRAP_NONE;
+    }
+    /* table.copy x=destination y=source */
+    if (s + n > inst->tables[y].size || d + n > inst->tables[x].size)
+    {
+        return SNXW_TRAP_TABLE_OOB;
+    }
+    if (n != 0)
+    {
+        memmove(inst->tables[x].refs + d, inst->tables[y].refs + s, (size_t)n * sizeof(uint64_t));
+    }
+    return SNXW_TRAP_NONE;
+}
+
+/* Is opcode 0x45-0xC4 a binary operator? (spec 5.4.7 order) */
+static bool is_binary(uint8_t op)
+{
+    return (op >= 0x46 && op <= 0x4F) || (op >= 0x51 && op <= 0x66) ||
+           (op >= 0x6A && op <= 0x78) || (op >= 0x7C && op <= 0x8A) ||
+           (op >= 0x92 && op <= 0x98) || (op >= 0xA0 && op <= 0xA6);
+}
+
+/* Local copies of the hot state, written back by SYNC. */
+typedef struct
+{
+    SnxwFrame *fr;
+    const SnxwFuncMeta *fm;
+    uint64_t *loc;
+    size_t pc;
+    uint32_t sp;
+} Hot;
+
+static void hot_load(SnxwInstance *inst, Hot *h)
+{
+    h->fr = &inst->frames[inst->frame_top - 1];
+    h->fm = &inst->meta->funcs[h->fr->func - inst->meta->import_funcs];
+    h->loc = inst->values + h->fr->locals_base;
+    h->pc = h->fr->pc;
+    h->sp = inst->value_top;
+}
+
+static void hot_sync(SnxwInstance *inst, const Hot *h)
+{
+    h->fr->pc = h->pc;
+    inst->value_top = h->sp;
+}
+
+/*
+ * Branch to label `l` (spec 4.4.8.6 br): l counted from the innermost
+ * label of the current frame; l equal to the frame's label count means the
+ * function body itself, which is a return. Returns 1 for a return.
+ */
+static int do_branch(SnxwInstance *inst, Hot *h, uint32_t l)
+{
+    uint32_t nlab = inst->label_top - h->fr->label_base;
+    const SnxwLabel *lab;
+    uint32_t idx;
+
+    if (l >= nlab)
+    {
+        return 1;
+    }
+    idx = inst->label_top - 1u - l;
+    lab = &inst->labels[idx];
+    memmove(inst->values + lab->height, inst->values + h->sp - lab->arity,
+            (size_t)lab->arity * sizeof(uint64_t));
+    h->sp = lab->height + lab->arity;
+    h->pc = lab->cont;
+    inst->label_top = lab->is_loop ? idx + 1u : idx;
+    return 0;
+}
+
+/* Return from the current frame (spec 4.4.10 returning). Returns 1 when the
+ * outermost frame returned and the call is finished. */
+static int do_return(SnxwInstance *inst, Hot *h)
+{
+    uint32_t arity = h->fr->arity;
+    uint32_t base = h->fr->locals_base;
+
+    memmove(inst->values + base, inst->values + h->sp - arity, (size_t)arity * sizeof(uint64_t));
+    inst->value_top = base + arity;
+    inst->label_top = h->fr->label_base;
+    inst->frame_top--;
+    if (inst->frame_top == 0)
+    {
+        inst->state = SNXW_ST_DONE;
+        inst->result_count = arity;
+        return 1;
+    }
+    hot_load(inst, h);
+    return 0;
+}
+
+static void push_label(SnxwInstance *inst, size_t cont, uint32_t height, uint32_t arity,
+                       bool is_loop)
+{
+    SnxwLabel *lab = &inst->labels[inst->label_top++];
+
+    lab->cont = cont;
+    lab->height = height;
+    lab->arity = arity;
+    lab->is_loop = is_loop;
+}
+
+/* Run status for an instance state after a call or return. */
+static int status_of(const SnxwInstance *inst)
+{
+    switch (inst->state)
+    {
+    case SNXW_ST_DONE:
+        return SNXW_RUN_DONE;
+    case SNXW_ST_PARKED:
+        return SNXW_RUN_PARKED;
+    case SNXW_ST_TRAP:
+        return SNXW_RUN_TRAP;
+    case SNXW_ST_IDLE:
+        return SNXW_RUN_IDLE;
+    default:
+        return SNXW_RUN_BUDGET;
+    }
+}
+
+/* Control instructions that change frames or labels. Returns -1 to go on,
+ * or a SnxwRunStatus to leave the loop (state already synced). */
+static int control(SnxwInstance *inst, Hot *h, uint8_t op)
+{
+    const uint8_t *code = inst->mod->bytes;
+    size_t at = h->pc - 1u;
+    uint32_t np = 0;
+    uint32_t nr = 0;
+    uint32_t x;
+
+    switch (op)
+    {
+    case 0x02: /* block */
+    case 0x04: /* if */
+    {
+        const SnxwCtl *c = find_ctl(h->fm, at);
+        uint64_t cond = (op == 0x04) ? inst->values[--h->sp] : 1u;
+
+        rd_blocktype(inst->mod, &h->pc, &np, &nr);
+        push_label(inst, c->end_pc + 1u, h->sp - np, nr, false);
+        if (cond == 0)
+        {
+            /* false: run the else branch, or go to the end (which pops the label) */
+            h->pc = (c->else_pc != 0) ? c->else_pc + 1u : c->end_pc;
+        }
+        return -1;
+    }
+    case 0x03: /* loop: a branch goes back to the start and carries the params */
+        rd_blocktype(inst->mod, &h->pc, &np, &nr);
+        push_label(inst, h->pc, h->sp - np, np, true);
+        return -1;
+    case 0x05: /* else reached from the then branch: go to the if's end */
+        h->pc = inst->labels[inst->label_top - 1u].cont - 1u;
+        return -1;
+    case 0x0B: /* end */
+        if (inst->label_top > h->fr->label_base)
+        {
+            inst->label_top--;
+            return -1;
+        }
+        break;
+    case 0x0C: /* br */
+        if (do_branch(inst, h, rd_u32(code, &h->pc)) == 0)
+        {
+            return -1;
+        }
+        break;
+    case 0x0D: /* br_if */
+        x = rd_u32(code, &h->pc);
+        if (inst->values[--h->sp] == 0 || do_branch(inst, h, x) == 0)
+        {
+            return -1;
+        }
+        break;
+    default: /* 0x0E br_table */
+    {
+        uint32_t count = rd_u32(code, &h->pc);
+        uint32_t i = (uint32_t)inst->values[--h->sp];
+        uint32_t k;
+        uint32_t target = 0;
+
+        for (k = 0; k <= count; k++)
+        {
+            uint32_t l = rd_u32(code, &h->pc);
+
+            if (k == i || k == count)
+            {
+                target = l;
+                break;
+            }
+        }
+        if (do_branch(inst, h, target) == 0)
+        {
+            return -1;
+        }
+        break;
+    }
+    }
+    /* end of the function body, a branch to it, or return */
+    if (do_return(inst, h) == 1)
+    {
+        return SNXW_RUN_DONE;
+    }
+    return -1;
+}
+
+/* call and call_indirect (spec 4.4.8.10, 4.4.8.11). */
+static int do_call(SnxwInstance *inst, Hot *h, uint8_t op)
+{
+    const uint8_t *code = inst->mod->bytes;
+    uint32_t x = rd_u32(code, &h->pc);
+    uint32_t func = x;
+    int st;
+
+    if (op == 0x11)
+    {
+        SnxwTableInst *t = &inst->tables[rd_u32(code, &h->pc)];
+        uint32_t i = (uint32_t)inst->values[--h->sp];
+        uint64_t ref;
+
+        if (i >= t->size)
+        {
+            hot_sync(inst, h);
+            set_trap(inst, SNXW_TRAP_TABLE_OOB);
+            return SNXW_RUN_TRAP;
+        }
+        ref = t->refs[i];
+        if (ref == 0)
+        {
+            hot_sync(inst, h);
+            set_trap(inst, SNXW_TRAP_NULL_ELEMENT);
+            return SNXW_RUN_TRAP;
+        }
+        func = (uint32_t)(ref - 1u);
+        if (!same_type(&inst->mod->types[inst->meta->func_types[func]], &inst->mod->types[x]))
+        {
+            hot_sync(inst, h);
+            set_trap(inst, SNXW_TRAP_INDIRECT_TYPE);
+            return SNXW_RUN_TRAP;
+        }
+    }
+    hot_sync(inst, h);
+    st = snxw_enter(inst, func);
+    if (st != SNXW_ST_READY)
+    {
+        return status_of(inst);
+    }
+    hot_load(inst, h);
+    return -1;
+}
+
+/* Variable, table-access, reference and memory-size instructions. */
+static int misc(SnxwInstance *inst, Hot *h, uint8_t op)
+{
+    const uint8_t *code = inst->mod->bytes;
+    uint64_t *vs = inst->values;
+    uint32_t x = rd_u32(code, &h->pc);
+    SnxwTableInst *t;
+
+    switch (op)
+    {
+    case 0x20: vs[h->sp++] = h->loc[x]; return SNXW_TRAP_NONE;
+    case 0x21: h->loc[x] = vs[--h->sp]; return SNXW_TRAP_NONE;
+    case 0x22: h->loc[x] = vs[h->sp - 1u]; return SNXW_TRAP_NONE;
+    case 0x23: vs[h->sp++] = inst->globals[x]; return SNXW_TRAP_NONE;
+    case 0x24: inst->globals[x] = vs[--h->sp]; return SNXW_TRAP_NONE;
+    case 0x25: /* table.get */
+        t = &inst->tables[x];
+        if ((uint32_t)vs[h->sp - 1u] >= t->size)
+        {
+            return SNXW_TRAP_TABLE_OOB;
+        }
+        vs[h->sp - 1u] = t->refs[(uint32_t)vs[h->sp - 1u]];
+        return SNXW_TRAP_NONE;
+    case 0x26: /* table.set */
+        t = &inst->tables[x];
+        h->sp -= 2u;
+        if ((uint32_t)vs[h->sp] >= t->size)
+        {
+            return SNXW_TRAP_TABLE_OOB;
+        }
+        t->refs[(uint32_t)vs[h->sp]] = vs[h->sp + 1u];
+        return SNXW_TRAP_NONE;
+    case 0x3F: /* memory.size; x was the 0x00 memory index */
+        vs[h->sp++] = inst->mem_pages;
+        return SNXW_TRAP_NONE;
+    case 0x40: /* memory.grow */
+        vs[h->sp - 1u] = do_grow(inst, (uint32_t)vs[h->sp - 1u]);
+        return SNXW_TRAP_NONE;
+    case 0xD0: /* ref.null t: x was the type byte */
+        vs[h->sp++] = 0;
+        return SNXW_TRAP_NONE;
+    default: /* 0xD2 ref.func x */
+        vs[h->sp++] = (uint64_t)x + 1u;
+        return SNXW_TRAP_NONE;
+    }
+}
+
+/* Everything that is not control flow or a call. Returns a trap code. */
+static int simple(SnxwInstance *inst, Hot *h, uint8_t op)
+{
+    const uint8_t *code = inst->mod->bytes;
+    uint64_t *vs = inst->values;
+    uint64_t r = 0;
+    int t;
+
+    if (op >= 0x45 && op <= 0xC4)
+    {
+        if (is_binary(op))
+        {
+            h->sp--;
+            t = snxw_num_binary(op, vs[h->sp - 1u], vs[h->sp], &r);
+        }
+        else
+        {
+            t = snxw_num_unary(op, vs[h->sp - 1u], &r);
+        }
+        vs[h->sp - 1u] = r;
+        return t;
+    }
+    if (op >= 0x28 && op <= 0x3E)
+    {
+        uint32_t offset;
+
+        (void)rd_u32(code, &h->pc); /* alignment hint: no effect on results */
+        offset = rd_u32(code, &h->pc);
+        if (op <= 0x35)
+        {
+            return do_load(inst, op, offset, &vs[h->sp - 1u]);
+        }
+        h->sp -= 2u;
+        return do_store(inst, op, offset, (uint32_t)vs[h->sp], vs[h->sp + 1u]);
+    }
+    switch (op)
+    {
+    case 0x41: vs[h->sp++] = (uint32_t)(int32_t)rd_sleb(code, &h->pc); return 0;
+    case 0x42: vs[h->sp++] = (uint64_t)rd_sleb(code, &h->pc); return 0;
+    case 0x43:
+    {
+        uint32_t u;
+
+        memcpy(&u, code + h->pc, 4);
+        h->pc += 4;
+        vs[h->sp++] = u;
+        return 0;
+    }
+    case 0x44:
+        memcpy(&r, code + h->pc, 8);
+        h->pc += 8;
+        vs[h->sp++] = r;
+        return 0;
+    case 0x1A: h->sp--; return 0; /* drop */
+    case 0x1C: h->pc += 2; /* select t*: the vector is always one type */
+        /* fall through */
+    case 0x1B: /* select */
+        h->sp -= 2u;
+        if (vs[h->sp + 1u] == 0)
+        {
+            vs[h->sp - 1u] = vs[h->sp];
+        }
+        return 0;
+    case 0xD1: vs[h->sp - 1u] = (vs[h->sp - 1u] == 0); return 0; /* ref.is_null */
+    case 0xFC:
+    {
+        uint32_t sub = rd_u32(code, &h->pc);
+
+        if (sub <= 7)
+        {
+            t = snxw_num_unary(0x100u + sub, vs[h->sp - 1u], &r);
+            vs[h->sp - 1u] = r;
+            return t;
+        }
+        if (sub <= 11)
+        {
+            return bulk_memory(inst, sub, code, &h->pc, vs, &h->sp);
+        }
+        return bulk_table(inst, sub, code, &h->pc, vs, &h->sp);
+    }
+    default:
+        return misc(inst, h, op);
+    }
+}
+
+/* Start a host function that was the target of snxw_call itself. */
+static int run_pending_host(SnxwInstance *inst)
+{
+    uint32_t f = inst->pending_host;
+    const SnxwFuncType *ft = &inst->mod->types[inst->meta->func_types[f]];
+    int st;
+
+    inst->pending_host = UINT32_MAX;
+    st = enter_host(inst, f, ft);
+    if (st == SNXW_ST_READY)
+    {
+        inst->state = SNXW_ST_DONE;
+        inst->result_count = ft->result_count;
+    }
+    return status_of(inst);
+}
+
+int snxw_run(SnxwInstance *inst, uint64_t budget)
+{
+    Hot h;
+    int rc;
+
+    if (inst == NULL)
+    {
+        return SNXW_RUN_IDLE;
+    }
+    if (inst->state != SNXW_ST_READY)
+    {
+        return status_of(inst);
+    }
+    if (inst->frame_top == 0)
+    {
+        if (inst->pending_host != UINT32_MAX && budget > 0)
+        {
+            return run_pending_host(inst);
+        }
+        if (inst->pending_host == UINT32_MAX)
+        {
+            inst->state = SNXW_ST_DONE; /* a host call that resumed was the whole call */
+            return SNXW_RUN_DONE;
+        }
+        return SNXW_RUN_BUDGET;
+    }
+    hot_load(inst, &h);
+    while (budget > 0)
+    {
+        uint8_t op = inst->mod->bytes[h.pc++];
+
+        budget--;
+        if (op == 0x00) /* unreachable (spec 4.4.8.2) */
+        {
+            hot_sync(inst, &h);
+            set_trap(inst, SNXW_TRAP_UNREACHABLE);
+            return SNXW_RUN_TRAP;
+        }
+        if (op == 0x01) /* nop */
+        {
+            continue;
+        }
+        if ((op >= 0x02 && op <= 0x05) || (op >= 0x0B && op <= 0x0F))
+        {
+            if (op == 0x0F)
+            {
+                rc = (do_return(inst, &h) == 1) ? SNXW_RUN_DONE : -1;
+            }
+            else
+            {
+                rc = control(inst, &h, op);
+            }
+            if (rc == SNXW_RUN_DONE)
+            {
+                return SNXW_RUN_DONE;
+            }
+            continue;
+        }
+        if (op == 0x10 || op == 0x11)
+        {
+            rc = do_call(inst, &h, op);
+            if (rc >= 0)
+            {
+                return rc;
+            }
+            continue;
+        }
+        rc = simple(inst, &h, op);
+        if (rc != SNXW_TRAP_NONE)
+        {
+            hot_sync(inst, &h);
+            set_trap(inst, rc);
+            return SNXW_RUN_TRAP;
+        }
+    }
+    hot_sync(inst, &h);
+    return SNXW_RUN_BUDGET;
+}

@@ -72,4 +72,7 @@ int snxw_sec_code(SnxwReader *r, SnxwModule *m);
 int snxw_sec_data(SnxwReader *r, SnxwModule *m);
 int snxw_sec_custom(SnxwReader *r, SnxwModule *m, uint8_t after_id);
 
+/* Free the validation side tables (snxw_validate.c). NULL is allowed. */
+void snxw_meta_free(struct SnxwMeta *meta);
+
 #endif /* SNXW_INTERNAL_H */

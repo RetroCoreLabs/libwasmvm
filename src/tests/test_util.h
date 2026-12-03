@@ -32,4 +32,9 @@ extern const size_t g_decode_test_count;
 extern const TestCase g_fuzz_tests[];
 extern const size_t g_fuzz_test_count;
 
+extern const TestCase g_validate_tests[];
+extern const size_t g_validate_test_count;
+extern const TestCase g_exec_tests[];
+extern const size_t g_exec_test_count;
+
 #endif /* TEST_UTIL_H */

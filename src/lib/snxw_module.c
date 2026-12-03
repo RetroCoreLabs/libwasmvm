@@ -57,6 +57,7 @@ void snxw_module_free(SnxwModule *mod)
     free(mod->codes);
     free(mod->datas);
     free(mod->customs);
+    snxw_meta_free(mod->meta);
     memset(mod, 0, sizeof *mod);
 }
 
@@ -294,6 +295,22 @@ const char *snxw_result_text(int code)
         return "engine limit exceeded";
     case SNXW_ERR_BODY_END:
         return "function body does not end with end";
+    case SNXW_ERR_INDEX:
+        return "index out of range";
+    case SNXW_ERR_TYPE:
+        return "type mismatch";
+    case SNXW_ERR_INVALID:
+        return "invalid module";
+    case SNXW_ERR_BAD_OPCODE:
+        return "unknown opcode";
+    case SNXW_ERR_UNSUPPORTED:
+        return "not supported by this engine yet";
+    case SNXW_ERR_IMPORT:
+        return "import not found or of the wrong type";
+    case SNXW_ERR_STATE:
+        return "wrong state for this call";
+    case SNXW_ERR_TRAP:
+        return "instantiation trapped";
     default:
         return "unknown result";
     }

@@ -41,8 +41,15 @@ add_library(snxwasm STATIC
     lib/snxw_module.c
     lib/snxw_sections.c
     lib/snxw_segments.c
-    lib/snxw_types.c)
+    lib/snxw_types.c
+    lib/snxw_validate.c
+    lib/snxw_vbody.c
+    lib/snxw_instance.c
+    lib/snxw_exec.c
+    lib/snxw_numeric.c)
 target_include_directories(snxwasm PUBLIC include)
+# libm: sqrt, ceil, floor, trunc, nearbyint for the float instructions (spec 4.3.3).
+target_link_libraries(snxwasm PUBLIC m)
 target_compile_options(snxwasm PRIVATE ${SNXW_WARNINGS})
 
 enable_testing()
@@ -52,10 +59,15 @@ add_executable(snxw_unit_tests
     tests/test_leb.c
     tests/test_decode.c
     tests/test_modules.c
-    tests/test_fuzz.c)
+    tests/test_fuzz.c
+    tests/test_build.c
+    tests/test_validate.c
+    tests/test_exec.c)
 target_link_libraries(snxw_unit_tests PRIVATE snxwasm)
 target_compile_options(snxw_unit_tests PRIVATE ${SNXW_WARNINGS})
 
 add_test(NAME leb COMMAND snxw_unit_tests leb_)
 add_test(NAME decode COMMAND snxw_unit_tests decode_)
 add_test(NAME fuzz COMMAND snxw_unit_tests fuzz_)
+add_test(NAME validate COMMAND snxw_unit_tests validate_)
+add_test(NAME exec COMMAND snxw_unit_tests exec_)

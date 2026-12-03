@@ -51,7 +51,15 @@ typedef enum
     SNXW_ERR_DATA_COUNT = -20,      /* data count section differs from data section */
     SNXW_ERR_TOO_MANY_LOCALS = -21, /* total locals of one body above 2^32-1 (5.5.13) */
     SNXW_ERR_LIMIT = -22,           /* an engine limit was hit (see SNXW_MAX_*) */
-    SNXW_ERR_BODY_END = -23         /* function body does not end with 0x0B (5.4.9) */
+    SNXW_ERR_BODY_END = -23,        /* function body does not end with 0x0B (5.4.9) */
+    SNXW_ERR_INDEX = -24,           /* an index is out of range (spec 3, contexts 3.1.1) */
+    SNXW_ERR_TYPE = -25,            /* operand or result types do not match (spec 3.3) */
+    SNXW_ERR_INVALID = -26,         /* another validation rule is broken (spec 3) */
+    SNXW_ERR_BAD_OPCODE = -27,      /* unknown instruction opcode (spec 5.4) */
+    SNXW_ERR_UNSUPPORTED = -28,     /* valid, but not done by this engine yet (SIMD...) */
+    SNXW_ERR_IMPORT = -29,          /* an import is not in the host table or differs */
+    SNXW_ERR_STATE = -30,           /* call made in the wrong state (not validated ...) */
+    SNXW_ERR_TRAP = -31             /* instantiation trapped (segment out of bounds) */
 } SnxwResult;
 
 /* Engine limits. A module that goes past one is refused with SNXW_ERR_LIMIT. */
@@ -182,6 +190,8 @@ typedef struct
     uint8_t after_id; /* id of the last non-custom section before it, 0 if none */
 } SnxwCustom;
 
+struct SnxwMeta; /* validation side tables, see snxw_validate.c */
+
 /* A decoded module. Spans refer to the buffer given to snxw_module_decode,
  * which the caller must keep alive while the module is used. */
 typedef struct
@@ -228,6 +238,9 @@ typedef struct
 
     uint32_t custom_count;
     SnxwCustom *customs;
+
+    /* Filled by snxw_module_validate (snxw_engine.h); NULL until then. */
+    struct SnxwMeta *meta;
 } SnxwModule;
 
 /* Error detail: where decoding stopped. */
