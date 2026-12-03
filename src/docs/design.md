@@ -16,15 +16,22 @@ them.
 
 ```
 bytes --> decoder --> SnxwModule --> validator --> instance --> interpreter
-          (done)                     (planned)     (planned)    (planned)
+          (done)                     (done)        (done)       (done, no SIMD)
 ```
 
 | Layer | Spec | What it does |
 |-------|------|--------------|
 | Decoder (`snxw_module.c`, `snxw_sections.c`, `snxw_segments.c`, `snxw_types.c`, `snxw_leb.c`) | chapter 5 | Reads the binary format; checks every count, LEB128 number, type code, length and the section order. Keeps function bodies as byte ranges. |
-| Validator | chapter 3 | Index ranges, types of every instruction. Builds side tables (branch targets) for the interpreter. |
-| Instance | chapter 4.5 | Linear memory, tables, globals, resolved imports. |
-| Interpreter | chapter 4.4 | Runs function bodies. Resumable (section 4). |
+| Validator (`snxw_validate.c` module rules, `snxw_vbody.c` bodies) | chapter 3 | Index ranges, limits, constant expressions, C.refs, segments, start, exports; every instruction typed with the operand and control stacks of the spec appendix "Validation Algorithm". Builds side tables for the interpreter (below). |
+| Instance (`snxw_instance.c`) | 4.5.4 | Imports bound through the host table, memory, tables, globals, element and data segments; the start function is prepared as the first call. |
+| Interpreter (`snxw_exec.c`, numerics in `snxw_numeric.c`) | 4.3, 4.4 | Runs the validated bytes. Resumable (section 4). |
+
+Validator side tables, kept in `SnxwModule.meta` (`snxw_engine_internal.h`):
+for every defined function the types of its locals, the largest operand
+stack height, the deepest block nesting, and for each `block` and `if` the
+byte position of its `else` and `end` (sorted by position; the interpreter
+finds an entry by binary search). With these the interpreter never scans
+forward and checks stack room once per call instead of once per push.
 
 The decoder never prints and never exits. It returns a negative result code
 and a `SnxwError` with the byte offset and the section id where it stopped.
@@ -67,7 +74,8 @@ Rules that make this possible:
    frame stack in the struct and the main loop carries on. A `return` pops
    it. The C stack depth does not depend on the program.
 3. **A fuel budget per run call.** `run(instance, fuel)` executes at most
-   `fuel` instructions (or a weighted count; to be decided), then saves the
+   `fuel` instructions (one unit each; weighting bulk instructions by length
+   is open, PLAN.md section 4), then saves the
    pc and returns "budget used up". The next `run` continues at exactly that
    instruction. Fuel is checked at least at every branch back and every call,
    so a loop cannot run forever inside one slice.
@@ -78,53 +86,31 @@ Rules that make this possible:
 5. **Run results:** finished (with results), trap (with code), budget used
    up, waiting in host call. Nothing else.
 
-The struct design (types only) is the next item in `PLAN.md`. Draft of the
-shape, to be made exact before any execution code is written:
+How it is built (`snxw_engine_internal.h`, `snxw_exec.c`):
 
-```c
-typedef struct
-{
-    uint32_t func_index;    /* function being executed */
-    uint32_t pc;            /* offset into the function's code bytes */
-    uint32_t locals_base;   /* index in the value stack of local 0 */
-    uint32_t labels_base;   /* index in the label stack of this frame's first label */
-} SnxwFrame;                /* DRAFT */
+- **Value stack** `uint64_t values[max_value_slots]`: one 64-bit slot per
+  value (i32/f32 in the low half; references as index + 1, 0 = null).
+  Each frame's locals sit on it, followed by its operands.
+- **Frame stack** `SnxwFrame frames[max_frames]`: function index, `pc`
+  (byte offset of the next instruction in the module buffer), base of its
+  locals, base of its labels, result count.
+- **Label stack** `SnxwLabel labels[max_labels]`: where a branch goes on,
+  the stack height under the block's parameters, how many values a branch
+  carries, and whether it is a loop (a branch to a loop keeps the label).
+- **State**: idle, ready (prepared or paused), parked, done, trapped.
+- The three stacks are allocated once at instantiation from the host's
+  limits. `snxw_enter` checks the callee's needs (locals + largest operand
+  height, block depth, frame count) against them before it pushes a frame;
+  running out is a trap (`SNXW_TRAP_STACK_EXHAUSTED`, allowed by spec
+  4.4.8 "call" resource exhaustion), never a crash.
+- `snxw_run(inst, budget)` counts one unit per instruction and returns
+  `SNXW_RUN_BUDGET` with `pc` at the next instruction. The loop keeps `pc`
+  and the stack top in C locals and writes them back before any return
+  and before entering a call.
+- A host function answers done (results go on the stack), park (the run
+  returns `SNXW_RUN_PARKED`; `snxw_host_resume` later pushes the results
+  and the next `snxw_run` goes on after the `call`), or trap.
+- Proof: every interpreter unit test runs its call twice, once with an
+  unlimited budget and once with budget 1 per `snxw_run`, and compares
+  status, trap code and results (`tsame` in `src/tests/test_build.c`).
 
-typedef struct
-{
-    uint64_t *values;       /* value stack; v128 takes two slots - DRAFT */
-    uint32_t value_top;
-    uint32_t value_cap;
-    SnxwFrame *frames;
-    uint32_t frame_top;
-    uint32_t frame_cap;
-    /* label stack, run status, pending host call, trap code ... */
-} SnxwExec;                 /* DRAFT */
-```
-
-## 5. Host door
-
-The host provides imported functions through a generic table: each entry is
-a (module name, field name) pair, a function type, and a C function pointer
-with a user pointer. The engine matches imports against this table at
-instantiation (spec 4.5.4 "Instantiation" requires the types to match).
-
-sintranx will offer one door for SINTRAN monitor calls ("make a call": a MON
-number and the address of an argument block in the program's memory). The
-name and signature of that import are **not decided** (see
-`snx-format.md`, OPEN points), so the engine does not hard-code it: the door
-is just one more entry in the host-function table.
-
-## 6. Spec test suite
-
-Correctness is proven by the official WebAssembly spec test suite
-(`github.com/WebAssembly/testsuite`, `.wast` scripts), brought in later as a
-git submodule or by a fetch script - never copied into this repository.
-Every failing test is listed by name in `BUGS.md`; there is no tolerance count.
-
-## 7. House rules for the code
-
-C11 with GNU extensions, Tier A warnings, Allman braces, 4 spaces, 100
-columns, functions of at most 100 lines, `snxw_` prefix on every public name,
-every allocation checked, ASCII only, comments that state facts and cite the
-spec section. `src/.clang-format` holds the format.

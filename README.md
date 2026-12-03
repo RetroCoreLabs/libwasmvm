@@ -5,8 +5,10 @@ SINTRAN III desktop application). sintranx runs programs stored as `.snx`
 files; a `.snx` file is a standard WebAssembly binary module with a few extra
 named custom sections.
 
-Status: first step. The binary decoder reads and structurally checks a module.
-There is no validator and no interpreter yet. See `src/docs/PLAN.md`.
+Status: the binary decoder, the validator, instantiation and a resumable
+interpreter for the WebAssembly 2.0 core instructions are done, except SIMD
+(v128), which is refused for now. The official spec test suite is not run
+yet. See `src/docs/PLAN.md` and `src/docs/BUGS.md`.
 
 ## Goals
 
