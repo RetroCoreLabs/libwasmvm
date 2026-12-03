@@ -1,0 +1,61 @@
+# snxwasm - WebAssembly engine library for sintranx.
+#
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 RetroCore Labs
+#
+# Build:  cmake -S src -B build && cmake --build build -j8
+# Test:   cd build && ctest --output-on-failure </dev/null
+# Sanitizers: add -DSNXW_SANITIZE=ON (address + undefined behaviour).
+
+cmake_minimum_required(VERSION 3.16)
+project(snxwasm VERSION 0.1.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS ON)
+
+option(SNXW_SANITIZE "Build with address and undefined-behaviour sanitizers" OFF)
+option(SNXW_WERROR "Treat warnings as errors (CI only)" OFF)
+
+# Tier A warnings of the house C standard.
+set(SNXW_WARNINGS
+    -Wall -Wextra
+    -Wformat=2 -Wimplicit-fallthrough
+    -Wstrict-prototypes -Wmissing-prototypes -Wold-style-definition
+    -Wshadow -Wpointer-arith -Wundef -Wvla -Wwrite-strings
+    -Werror=implicit-function-declaration
+    -Werror=incompatible-pointer-types
+    -Werror=int-conversion
+    -Werror=format-security)
+if(SNXW_WERROR)
+    list(APPEND SNXW_WARNINGS -Werror)
+endif()
+
+if(SNXW_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(snxwasm STATIC
+    lib/snxw_leb.c
+    lib/snxw_module.c
+    lib/snxw_sections.c
+    lib/snxw_segments.c
+    lib/snxw_types.c)
+target_include_directories(snxwasm PUBLIC include)
+target_compile_options(snxwasm PRIVATE ${SNXW_WARNINGS})
+
+enable_testing()
+
+add_executable(snxw_unit_tests
+    tests/test_main.c
+    tests/test_leb.c
+    tests/test_decode.c
+    tests/test_modules.c
+    tests/test_fuzz.c)
+target_link_libraries(snxw_unit_tests PRIVATE snxwasm)
+target_compile_options(snxw_unit_tests PRIVATE ${SNXW_WARNINGS})
+
+add_test(NAME leb COMMAND snxw_unit_tests leb_)
+add_test(NAME decode COMMAND snxw_unit_tests decode_)
+add_test(NAME fuzz COMMAND snxw_unit_tests fuzz_)
