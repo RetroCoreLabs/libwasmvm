@@ -508,7 +508,7 @@ section of each name is read.
 Example, version 1: `00 0D 0B 73 6E 78 2E 76 65 72 73 69 6F 6E 01`.
 
 `snxw_snx_check_entry` reports, without refusing anything: whether the door import
-`snx`/`mon_call` with type (i32, i32, i32) -> i32 is there, whether that name is imported
+`snx`/`mon_call` with type (i32, i32) -> i32 is there, whether that name is imported
 with another kind or type, how many other imports there are, and whether `_start` (a function
 of type () -> ()) and `memory` (a memory) are exported.
 

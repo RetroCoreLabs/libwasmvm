@@ -88,7 +88,7 @@ int snxw_snx_info(const SnxwModule *mod, SnxwSnxInfo *out)
     return SNXW_OK;
 }
 
-/* True when type index `t` is (i32 i32 i32) -> i32 (the door, B.3). */
+/* True when type index `t` is (i32 base, i32 record) -> i32 (the door, B.3). */
 static bool is_door_type(const SnxwModule *mod, uint32_t t)
 {
     const SnxwFuncType *ft;
@@ -98,8 +98,8 @@ static bool is_door_type(const SnxwModule *mod, uint32_t t)
         return false;
     }
     ft = &mod->types[t];
-    return ft->param_count == 3u && ft->result_count == 1u && ft->params[0] == SNXW_I32 &&
-           ft->params[1] == SNXW_I32 && ft->params[2] == SNXW_I32 &&
+    return ft->param_count == 2u && ft->result_count == 1u && ft->params[0] == SNXW_I32 &&
+           ft->params[1] == SNXW_I32 &&
            ft->results[0] == SNXW_I32;
 }
 

@@ -24,8 +24,10 @@
     0x00, 0x13, 0x08, 's', 'n', 'x', '.', 'n', 'a', 'm', 'e', 0x01, 'P', 0x05, 'P', 'L', \
         'A', 'N', 'C', 0x01, '1'
 
-/* Type section: 0 = (i32 i32 i32) -> i32, 1 = () -> (). */
-#define DOOR_TYPES 0x01, 0x0B, 0x02, 0x60, 0x03, 0x7F, 0x7F, 0x7F, 0x01, 0x7F, 0x60, 0x00, 0x00
+/* type 0: the door (i32 base, i32 record) -> i32 (snx-format.md B.3); type 1: () -> () */
+#define DOOR_TYPES 0x01, 0x0A, 0x02, 0x60, 0x02, 0x7F, 0x7F, 0x01, 0x7F, 0x60, 0x00, 0x00
+/* type 0: the first, replaced door form (i32, i32, i32) -> i32 */
+#define OLD_DOOR_TYPES 0x01, 0x08, 0x01, 0x60, 0x03, 0x7F, 0x7F, 0x7F, 0x01, 0x7F
 
 /* Decode `b`, run snxw_snx_info, free; return the result. */
 static int info_of(const uint8_t *b, size_t n, SnxwSnxInfo *out)
@@ -215,6 +217,20 @@ static void snx_entry_wrong_shapes(void)
     CHECK(!e.has_memory);
 }
 
+/* The first door form, (i32, i32, i32) -> i32, replaced by the call record: wrong type. */
+static void snx_entry_old_door(void)
+{
+    static const uint8_t b[] = {
+        SNXW_TEST_HEADER, OLD_DOOR_TYPES,
+        0x02, 0x10, 0x01, 0x03, 's', 'n', 'x', 0x08, 'm', 'o', 'n', '_', 'c', 'a', 'l', 'l',
+        0x00, 0x00};
+    SnxwSnxEntry e;
+
+    CHECK_EQ(entry_of(b, sizeof b, &e), SNXW_OK);
+    CHECK(!e.has_mon_call);
+    CHECK(e.mon_call_wrong_type);
+}
+
 static void snx_entry_empty_and_null(void)
 {
     static const uint8_t b[] = {SNXW_TEST_HEADER};
@@ -238,6 +254,7 @@ const TestCase g_snx_tests[] = {
     {"snx_info_null_args", snx_info_null_args},
     {"snx_entry_full", snx_entry_full},
     {"snx_entry_wrong_shapes", snx_entry_wrong_shapes},
+    {"snx_entry_old_door", snx_entry_old_door},
     {"snx_entry_empty_and_null", snx_entry_empty_and_null},
 };
 const size_t g_snx_test_count = sizeof g_snx_tests / sizeof g_snx_tests[0];
