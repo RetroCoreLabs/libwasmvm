@@ -378,6 +378,11 @@ def main(argv):
     shutil.copy(os.path.join(HERE, "home.md"), os.path.join(docs, "index.md"))
     shutil.copy(os.path.join(SRC, "assets", "snxwasm.svg"), os.path.join(docs, "assets"))
     shutil.copy(a.report, os.path.join(docs, "test-report.md"))
+    # the architecture pictures (src/docs/images, drawn by make_images.py), for the home page
+    os.makedirs(os.path.join(docs, "images"))
+    for f in git_files("docs/images"):
+        if f.endswith(".png"):
+            shutil.copy(os.path.join(SRC, f), os.path.join(docs, "images"))
     guides = guide_pages(docs)
     api = api_pages(docs)
     nav = [{"Home": "index.md"}, {"Test report": "test-report.md"},

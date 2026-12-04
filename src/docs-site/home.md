@@ -19,6 +19,14 @@ Source, issues and history: [github.com/RetroCoreLabs/snxwasm](https://github.co
 - [Engine design](guides/design.md) - the resumable interpreter, isolation,
   the host door, how it fits a scheduler.
 
+## Architecture
+
+![How the engine is built: decode, validate, instantiate, run; the public C interface; spec suite results](images/engine-architecture.png)
+
+![How a .snx program fits: build flow, what is in the file, the call record, how sintranx loads and runs it](images/snx-on-the-engine.png)
+
+![One monitor call through the door, step by step](images/snx-door-sequence.png)
+
 ## What it does
 
 - Decodes and validates WebAssembly 2.0 binary modules, SIMD (v128)

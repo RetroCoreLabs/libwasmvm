@@ -60,6 +60,13 @@ python3 src/docs-site/gen_site.py --report build/test-report.md --out build/site
 ~/venvs/snxwasm-site/bin/mkdocs build --strict -f build/site-src/mkdocs.yml -d build/site
 ```
 
+The architecture pictures in `src/docs/images/` (shown in the README and on the site) are drawn
+from their SVG sources by a script, which needs Inkscape and the Lato font:
+
+```sh
+cd src/docs/images && python3 make_images.py
+```
+
 The API pages come from the comment above each declaration in `src/include/snxw/*.h`; to change
 a page, change the comment.
 

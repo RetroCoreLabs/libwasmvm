@@ -13,6 +13,14 @@ application.**
 The full C API, made from the header comments, is on the
 [docs site](https://retrocorelabs.github.io/snxwasm/api/).
 
+## Architecture
+
+![How the engine is built: decode, validate, instantiate, run; the public C interface; spec suite results](src/docs/images/engine-architecture.png)
+
+![How a .snx program fits: build flow, what is in the file, the call record, how sintranx loads and runs it](src/docs/images/snx-on-the-engine.png)
+
+![One monitor call through the door, step by step](src/docs/images/snx-door-sequence.png)
+
 ## Why it exists
 
 sintranx runs programs stored as `.snx` files. A `.snx` file is a standard WebAssembly binary
