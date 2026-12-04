@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1090" viewBox="0 0 1200 1090"><defs><marker id="ah64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#64748b"/></marker></defs><rect x="4" y="4" width="1192" height="1082" rx="26" fill="#ffffff" stroke="#cbd5e1" stroke-width="2" fill-opacity="1.0"/>
+<text x="48" y="62" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="30" font-weight="800" fill="#0f172a" text-anchor="start">How a .snx program fits</text>
+<text x="48" y="94" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="400" fill="#475569" text-anchor="start">A .snx file = a standard WebAssembly module + two small named sections + one import. The engine stays generic.</text>
+<text x="40" y="134" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#475569" text-anchor="start">1  BUILD (nd-lang)</text>
+<rect x="40" y="150" width="150" height="66" rx="14" fill="#f1f5f9" stroke="#64748b" stroke-width="2" fill-opacity="1.0"/>
+<text x="115.0" y="178" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="800" fill="#334155" text-anchor="middle">PLANC source</text>
+<text x="115.0" y="201" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="400" fill="#0f172a" text-anchor="middle">.PLNC</text>
+<path d="M 192 183 L 220 183" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah64748b)"/>
+<rect x="224" y="150" width="170" height="66" rx="14" fill="#fef9c3" stroke="#ca8a04" stroke-width="2" fill-opacity="1.0"/>
+<text x="309.0" y="178" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="800" fill="#713f12" text-anchor="middle">nd-lang</text>
+<text x="309.0" y="201" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="400" fill="#0f172a" text-anchor="middle">PLANC → C</text>
+<path d="M 396 183 L 424 183" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah64748b)"/>
+<rect x="428" y="150" width="180" height="66" rx="14" fill="#dbeafe" stroke="#2563eb" stroke-width="2" fill-opacity="1.0"/>
+<text x="518.0" y="178" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="800" fill="#1e3a8a" text-anchor="middle">wasi-sdk clang</text>
+<text x="518.0" y="201" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="400" fill="#0f172a" text-anchor="middle">C → wasm32</text>
+<path d="M 610 183 L 638 183" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah64748b)"/>
+<rect x="642" y="150" width="200" height="66" rx="14" fill="#fce7f3" stroke="#db2777" stroke-width="2" fill-opacity="1.0"/>
+<text x="742.0" y="178" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="800" fill="#831843" text-anchor="middle">program.snx</text>
+<text x="742.0" y="201" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="400" fill="#0f172a" text-anchor="middle">module + snx parts</text>
+<path d="M 844 183 L 902 183" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah64748b)"/>
+<rect x="906" y="150" width="254" height="66" rx="14" fill="#dcfce7" stroke="#16a34a" stroke-width="2" fill-opacity="1.0"/>
+<text x="1033.0" y="178" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="800" fill="#14532d" text-anchor="middle">sintranx runs it</text>
+<text x="1033.0" y="201" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="400" fill="#0f172a" text-anchor="middle">steps 2 and 3 below</text>
+<text x="40" y="252" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#475569" text-anchor="start">2  WHAT IS IN THE FILE</text>
+<rect x="40" y="270" width="520" height="38" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6" fill-opacity="1.0"/>
+<text x="56" y="295" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14.5" font-weight="800" fill="#1e3a8a" text-anchor="start">header</text>
+<text x="270" y="295" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">\0asm, version 1</text>
+<rect x="40" y="314" width="520" height="38" rx="8" fill="#fce7f3" stroke="#db2777" stroke-width="1.6" fill-opacity="1.0"/>
+<text x="56" y="339" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14.5" font-weight="800" fill="#831843" text-anchor="start">custom  snx.version</text>
+<text x="270" y="339" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">format version = 1  (required)</text>
+<rect x="40" y="358" width="520" height="38" rx="8" fill="#fce7f3" stroke="#db2777" stroke-width="1.6" fill-opacity="1.0"/>
+<text x="56" y="383" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14.5" font-weight="800" fill="#831843" text-anchor="start">custom  snx.name</text>
+<text x="270" y="383" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">program, language, compiler</text>
+<rect x="40" y="402" width="520" height="38" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6" fill-opacity="1.0"/>
+<text x="56" y="427" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14.5" font-weight="800" fill="#1e3a8a" text-anchor="start">type</text>
+<text x="270" y="427" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">function signatures</text>
+<rect x="40" y="446" width="520" height="38" rx="8" fill="#fce7f3" stroke="#db2777" stroke-width="1.6" fill-opacity="1.0"/>
+<text x="56" y="471" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14.5" font-weight="800" fill="#831843" text-anchor="start">import</text>
+<text x="270" y="471" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">snx.mon_call (i32 base, i32 record) → i32</text>
+<rect x="40" y="490" width="520" height="38" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6" fill-opacity="1.0"/>
+<text x="56" y="515" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14.5" font-weight="800" fill="#1e3a8a" text-anchor="start">function · memory · global</text>
+<text x="270" y="515" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start"></text>
+<rect x="40" y="534" width="520" height="38" rx="8" fill="#fce7f3" stroke="#db2777" stroke-width="1.6" fill-opacity="1.0"/>
+<text x="56" y="559" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14.5" font-weight="800" fill="#831843" text-anchor="start">export</text>
+<text x="270" y="559" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">_start  () → ()   and   memory</text>
+<rect x="40" y="578" width="520" height="38" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6" fill-opacity="1.0"/>
+<text x="56" y="603" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14.5" font-weight="800" fill="#1e3a8a" text-anchor="start">code · data</text>
+<text x="270" y="603" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">the compiled program</text>
+<rect x="40" y="622" width="520" height="38" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6" fill-opacity="1.0"/>
+<text x="56" y="647" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14.5" font-weight="800" fill="#1e3a8a" text-anchor="start">custom  .debug_*</text>
+<text x="270" y="647" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">DWARF, optional</text>
+<rect x="40" y="676" width="18" height="18" rx="4" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="66" y="690" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">standard WebAssembly — any tool reads it</text>
+<rect x="330" y="676" width="18" height="18" rx="4" fill="#fce7f3" stroke="#db2777" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="356" y="690" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">.snx rules (snx-format.md Part B)</text>
+<text x="600" y="252" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#475569" text-anchor="start">THE CALL RECORD — what mon_call's record points at</text>
+<text x="600" y="274" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#475569" text-anchor="start">in the program's memory; 32-bit words, big-endian (ND-500 order)</text>
+<text x="634" y="317" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="700" fill="#475569" text-anchor="end">+0</text>
+<rect x="644" y="292" width="250" height="36" rx="6" fill="#fce7f3" stroke="#db2777" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="656" y="315" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#831843" text-anchor="start">header size</text>
+<text x="906" y="315" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">16 today; larger = newer fields follow</text>
+<text x="634" y="357" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="700" fill="#475569" text-anchor="end">+4</text>
+<rect x="644" y="332" width="250" height="36" rx="6" fill="#fce7f3" stroke="#db2777" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="656" y="355" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#831843" text-anchor="start">call number</text>
+<text x="906" y="355" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">the SINTRAN monitor call</text>
+<text x="634" y="397" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="700" fill="#475569" text-anchor="end">+8</text>
+<rect x="644" y="372" width="250" height="36" rx="6" fill="#fce7f3" stroke="#db2777" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="656" y="395" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#831843" text-anchor="start">W1</text>
+<text x="906" y="395" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">in: W1 before; out: result or error</text>
+<text x="634" y="437" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="700" fill="#475569" text-anchor="end">+12</text>
+<rect x="644" y="412" width="250" height="36" rx="6" fill="#fce7f3" stroke="#db2777" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="656" y="435" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#831843" text-anchor="start">flags</text>
+<text x="906" y="435" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">bit 0 = K (error); written back</text>
+<text x="634" y="477" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="700" fill="#475569" text-anchor="end">+16</text>
+<rect x="644" y="452" width="250" height="36" rx="6" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="656" y="475" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#713f12" text-anchor="start">operand count n</text>
+<text x="906" y="475" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">at most 16</text>
+<text x="634" y="517" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="700" fill="#475569" text-anchor="end">+20</text>
+<rect x="644" y="492" width="250" height="36" rx="6" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="656" y="515" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#713f12" text-anchor="start">address of operand 1</text>
+<text x="634" y="557" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="700" fill="#475569" text-anchor="end">…</text>
+<rect x="644" y="532" width="250" height="36" rx="6" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="656" y="555" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#713f12" text-anchor="start">…</text>
+<text x="634" y="597" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="700" fill="#475569" text-anchor="end"></text>
+<rect x="644" y="572" width="250" height="36" rx="6" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="656" y="595" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#713f12" text-anchor="start">address of operand n</text>
+<path d="M 944 292 " />
+<text x="794" y="510" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="1" font-weight="400" fill="#0f172a" text-anchor="start"></text>
+<text x="644" y="634" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#475569" text-anchor="start" font-style="italic">header = .snx part · then the ND-500 CALL block, unchanged</text>
+<rect x="600" y="656" width="560" height="100" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="616" y="682" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="800" fill="#0f172a" text-anchor="start">mon_call returns</text>
+<text x="630" y="708" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="800" fill="#14532d" text-anchor="start">0</text>
+<text x="676" y="708" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">done, K clear, out values written</text>
+<text x="630" y="729" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="800" fill="#7c2d12" text-anchor="start">&gt; 0</text>
+<text x="676" y="729" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">done with K set: the SINTRAN error code (also in W1)</text>
+<text x="630" y="750" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="800" fill="#b91c1c" text-anchor="start">&lt; 0</text>
+<text x="676" y="750" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">door could not do it: -1 unknown call, -2 outside memory, -3 not built</text>
+<text x="600" y="776" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#475569" text-anchor="start" font-style="italic">base = where the program's address 0 lies in memory</text>
+<text x="40" y="810" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#475569" text-anchor="start">3  HOW SINTRANX LOADS AND RUNS IT  (sintranx src/subsys/snx/snx.c)</text>
+<rect x="40" y="828" width="200" height="64" rx="12" fill="#dbeafe" stroke="#2563eb" stroke-width="2" fill-opacity="1.0"/>
+<text x="140.0" y="855" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#1e3a8a" text-anchor="middle">Decode</text>
+<text x="140.0" y="878" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12" font-weight="400" fill="#0f172a" text-anchor="middle">snxw_module_decode</text>
+<path d="M 242 860 L 261 860" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah64748b)"/>
+<rect x="264" y="828" width="200" height="64" rx="12" fill="#ede9fe" stroke="#7c3aed" stroke-width="2" fill-opacity="1.0"/>
+<text x="364.0" y="855" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#4c1d95" text-anchor="middle">Validate</text>
+<text x="364.0" y="878" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12" font-weight="400" fill="#0f172a" text-anchor="middle">snxw_module_validate</text>
+<path d="M 466 860 L 485 860" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah64748b)"/>
+<rect x="488" y="828" width="200" height="64" rx="12" fill="#fce7f3" stroke="#db2777" stroke-width="2" fill-opacity="1.0"/>
+<text x="588.0" y="855" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#831843" text-anchor="middle">Check .snx parts</text>
+<text x="588.0" y="878" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12" font-weight="400" fill="#0f172a" text-anchor="middle">snxw_snx_info</text>
+<path d="M 690 860 L 709 860" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah64748b)"/>
+<rect x="712" y="828" width="200" height="64" rx="12" fill="#fce7f3" stroke="#db2777" stroke-width="2" fill-opacity="1.0"/>
+<text x="812.0" y="855" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#831843" text-anchor="middle">Check entry</text>
+<text x="812.0" y="878" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12" font-weight="400" fill="#0f172a" text-anchor="middle">snxw_snx_check_entry</text>
+<path d="M 914 860 L 933 860" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah64748b)"/>
+<rect x="936" y="828" width="200" height="64" rx="12" fill="#ccfbf1" stroke="#0d9488" stroke-width="2" fill-opacity="1.0"/>
+<text x="1036.0" y="855" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#134e4a" text-anchor="middle">Instantiate</text>
+<text x="1036.0" y="878" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12" font-weight="400" fill="#0f172a" text-anchor="middle">snxw_instance_new</text>
+<text x="588.0" y="914" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">snx.version must be there</text>
+<text x="588.0" y="932" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">and not newer than 1</text>
+<text x="812.0" y="914" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">only import: snx.mon_call;</text>
+<text x="812.0" y="932" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">exports _start and memory</text>
+<text x="1036.0" y="914" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">the door is bound to</text>
+<text x="1036.0" y="932" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">sintranx's host function</text>
+<text x="476.0" y="914" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="1" font-weight="400" fill="#0f172a" text-anchor="start"></text>
+<text x="252.0" y="922" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="1" font-weight="400" fill="#0f172a" text-anchor="start"></text>
+<rect x="40" y="952" width="1120" height="98" rx="14" fill="#dcfce7" stroke="#16a34a" stroke-width="2" fill-opacity="1.0"/>
+<text x="60" y="982" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="800" fill="#14532d" text-anchor="start">Run on the program's own thread</text>
+<text x="60" y="1008" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="400" fill="#0f172a" text-anchor="start">snxw_run in slices of 65,536 instructions; between slices it checks for a break key.</text>
+<text x="60" y="1029" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="400" fill="#0f172a" text-anchor="start">At snx.mon_call the engine PARKS; the kernel thread carries out the call with ndmonlib's ND-500 path, then the program resumes.</text>
+<text x="1140" y="982" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#475569" text-anchor="end" font-style="italic">one call in detail: next picture</text></svg>
