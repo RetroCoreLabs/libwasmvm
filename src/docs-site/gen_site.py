@@ -343,8 +343,9 @@ def guide_pages(out_docs):
     os.makedirs(os.path.join(out_docs, "guides"))
     nav = []
     titles = {"snx-format.md": "The .snx file format", "design.md": "Engine design",
+              "debugging.md": "Debugging programs",
               "PLAN.md": "Plan (outstanding work)", "BUGS.md": "Known defects"}
-    order = ["snx-format.md", "design.md", "PLAN.md", "BUGS.md"]
+    order = ["snx-format.md", "design.md", "debugging.md", "PLAN.md", "BUGS.md"]
     found = [os.path.basename(f) for f in git_files("docs") if f.endswith(".md")
              and os.path.dirname(f) == "docs"]
     for name in sorted(found, key=lambda x: (order.index(x) if x in order else 99, x)):
