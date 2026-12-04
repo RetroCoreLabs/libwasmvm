@@ -9,8 +9,8 @@ Status: the binary decoder, the validator, instantiation (with imports of
 functions, tables, memories and globals between instances) and a resumable
 interpreter for the WebAssembly 2.0 core instructions are done, except SIMD
 (v128), which is refused for now. The official 2.0 spec test suite runs:
-27430 commands pass and 7 fail in the 90 non-SIMD files (the 7 are listed
-in `src/docs/BUGS.md`); the SIMD files are not run. See `src/docs/PLAN.md`.
+27435 commands pass and none fail in the 90 non-SIMD files (583 asserts
+are not applicable, see `src/docs/BUGS.md`); the SIMD files are not run. See `src/docs/PLAN.md`.
 
 ## Goals
 

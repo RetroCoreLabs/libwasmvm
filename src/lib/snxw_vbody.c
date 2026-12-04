@@ -659,6 +659,15 @@ static int v_memory(V *v, uint8_t op)
     {
         return SNXW_ERR_TRUNCATED;
     }
+    /* An alignment exponent of 32 or more is refused as a decode error.
+     * The 2.0 text (5.4.6) reads memarg as two plain u32 and leaves the
+     * size to validation (3.3.7); the 2.0 test suite (align.wast, "malformed
+     * memop flags") makes it malformed. snxwasm follows the suite (owner
+     * decision 2026-12-04, BUGS.md B1). */
+    if (align >= 32u)
+    {
+        return vfail(v, SNXW_ERR_BAD_MEMARG);
+    }
     if (v->mt->memory_total == 0)
     {
         return vfail(v, SNXW_ERR_INDEX);

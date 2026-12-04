@@ -60,7 +60,9 @@ typedef enum
     SNXW_ERR_UNSUPPORTED = -28,     /* valid, but not done by this engine yet (SIMD...) */
     SNXW_ERR_IMPORT = -29,          /* an import is not in the host table or differs */
     SNXW_ERR_STATE = -30,           /* call made in the wrong state (not validated ...) */
-    SNXW_ERR_TRAP = -31             /* instantiation trapped (segment out of bounds) */
+    SNXW_ERR_TRAP = -31,            /* instantiation trapped (segment out of bounds) */
+    SNXW_ERR_BAD_MEMARG = -32       /* memarg alignment exponent 32 or more: malformed
+                                     * by the 2.0 test suite (BUGS.md B1) */
 } SnxwResult;
 
 /* Engine limits. A module that goes past one is refused with SNXW_ERR_LIMIT. */

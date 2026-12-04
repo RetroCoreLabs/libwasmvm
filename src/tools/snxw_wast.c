@@ -19,6 +19,16 @@
  * "text") test a text-format reader; snxwasm reads only the binary format,
  * so those are counted as "text" and listed, never as passed.
  *
+ * The same counter takes one more case, by a general rule: an assert_invalid
+ * whose module is written in the .wast as a TEXT module (not "(module
+ * binary ...)"), and whose binary - made by the converter, not by the suite
+ * - breaks a binary-format rule (the engine refuses it as malformed). Such a
+ * binary cannot test the validation rule the text module was written for:
+ * the binary the suite meant would decode. Each such command is printed
+ * with its line ("converted binary is malformed"). It never counts as
+ * passed. An assert_invalid written as "(module binary ...)" is the suite's
+ * own bytes and is never covered by this rule.
+ *
  * Every call runs through snxw_run with `budget` instructions per call of
  * snxw_run (default 1), so pause and resume are checked on every command.
  *
@@ -73,6 +83,8 @@ typedef struct
     int passed;
     int failed;
     int text;
+    char *source;      /* the .wast text (source_filename), or NULL */
+    size_t source_len;
 } Runner;
 
 static const uint8_t k_i32[] = {SNXW_I32};
@@ -628,6 +640,86 @@ static void check_return(Runner *r, const SnxwJson *cmd, const ActionResult *ar)
     r->passed++;
 }
 
+/* Skip blanks and ;; line comments and (; ;) block comments of the text
+ * format (spec 6.2.4) from s[*i]. */
+static void skip_blank(const char *s, size_t n, size_t *i)
+{
+    for (;;)
+    {
+        while (*i < n && (s[*i] == ' ' || s[*i] == '\t' || s[*i] == '\n' || s[*i] == '\r'))
+        {
+            (*i)++;
+        }
+        if (*i + 1 < n && s[*i] == ';' && s[*i + 1] == ';')
+        {
+            while (*i < n && s[*i] != '\n')
+            {
+                (*i)++;
+            }
+            continue;
+        }
+        if (*i + 1 < n && s[*i] == '(' && s[*i + 1] == ';')
+        {
+            *i += 2;
+            while (*i + 1 < n && !(s[*i] == ';' && s[*i + 1] == ')'))
+            {
+                (*i)++;
+            }
+            *i += 2;
+            continue;
+        }
+        return;
+    }
+}
+
+/*
+ * Is the assert at `line` of the .wast written with a text module? Reads
+ * "[(assert_...] (module [$id] X" and answers 1 unless X is the keyword
+ * "binary". Returns -1 when the source cannot be read at that line.
+ */
+static int written_as_text(const Runner *r, long line)
+{
+    const char *s = r->source;
+    size_t n = r->source_len;
+    size_t i = 0;
+    long at = 1;
+
+    if (s == NULL || line < 1)
+    {
+        return -1;
+    }
+    while (i < n && at < line)
+    {
+        at += (s[i++] == '\n') ? 1 : 0;
+    }
+    skip_blank(s, n, &i);
+    /* the converter gives the line of "(module"; also accept the line of
+     * the "(assert_..." that holds it */
+    if (i + 7 <= n && memcmp(s + i, "(assert", 7) == 0)
+    {
+        while (i < n && s[i] != ' ' && s[i] != '\n' && s[i] != '\t')
+        {
+            i++;
+        }
+        skip_blank(s, n, &i);
+    }
+    if (i + 7 > n || memcmp(s + i, "(module", 7) != 0)
+    {
+        return -1;
+    }
+    i += 7;
+    skip_blank(s, n, &i);
+    if (i < n && s[i] == '$')
+    {
+        while (i < n && s[i] != ' ' && s[i] != '\n' && s[i] != '\t' && s[i] != ')')
+        {
+            i++;
+        }
+        skip_blank(s, n, &i);
+    }
+    return (i + 6 <= n && memcmp(s + i, "binary", 6) == 0) ? 0 : 1;
+}
+
 static void run_command(Runner *r, const SnxwJson *cmd)
 {
     const char *type = snxw_json_str(cmd, "type");
@@ -751,6 +843,16 @@ static void run_command(Runner *r, const SnxwJson *cmd)
         tmp = &r->mods[r->mod_count];
         stage = (filename != NULL) ? load_module(r, filename, tmp, 0, &code) : STAGE_NO_FILE;
         drop_or_keep(r, tmp);
+        if (want == STAGE_INVALID && stage == STAGE_MALFORMED &&
+            written_as_text(r, strtol(snxw_json_get(cmd, "line")->text, NULL, 10)) == 1)
+        {
+            /* the general rule in the header comment: not applicable */
+            r->text++;
+            printf("%s:%s: assert_invalid of a text module whose converted binary is "
+                   "malformed (code %d): not applicable, counted as text\n",
+                   r->file, snxw_json_get(cmd, "line")->text, code);
+            return;
+        }
         if (stage != want)
         {
             (void)snprintf(msg, sizeof msg,
@@ -821,6 +923,10 @@ int main(int argc, char **argv)
         snxw_json_free(root);
         return 2;
     }
+    if (snxw_json_str(root, "source_filename") != NULL)
+    {
+        r.source = (char *)read_file(snxw_json_str(root, "source_filename"), &r.source_len);
+    }
     add_spectest(&r);
     if (add_spectest_storage(&r) != 0)
     {
@@ -839,6 +945,7 @@ int main(int argc, char **argv)
         unload(&r.mods[k - 1u]);
     }
     unload(&r.spectest);
+    free(r.source);
     for (k = 0; k < r.name_count; k++)
     {
         free(r.names[k]);

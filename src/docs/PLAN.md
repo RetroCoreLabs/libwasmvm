@@ -1,9 +1,7 @@
 # snxwasm plan - outstanding work only
 
 **Next:** SIMD (section 1) - the 58 `simd_*.wast` files of the spec suite
-are the largest part of 2.0 not covered. Before that, the owner decides
-BUGS.md B1 and B2 (the two places where the 2.0 suite and the 2.0 text or
-the converter disagree); the `spec` ctest stays red until then.
+are the largest part of 2.0 not covered.
 
 Finished items are deleted from this file, not ticked.
 

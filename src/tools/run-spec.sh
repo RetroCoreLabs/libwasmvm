@@ -85,7 +85,7 @@ done
 
 echo "NOT RUN because snxwasm refuses SIMD (PLAN.md section 1):$simd"
 echo "TOTAL: files $files, passed $passed, failed $failed, broken files $bad_files," \
-     "text-format asserts not applicable $text"
+     "not applicable (text format, or converted binary malformed) $text"
 if [ $failed -ne 0 ] || [ $bad_files -ne 0 ]; then
     exit 1
 fi

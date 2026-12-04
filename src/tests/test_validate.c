@@ -194,6 +194,16 @@ static void validate_memory(void)
     /* alignment 2^3 is more than the natural 4 bytes of i32.load (3.3.7) */
     CHECK_EQ(v1mem(TB(TY_V_I), TB(0x00, 0x41, 0x00, 0x28, 0x03, 0x00, 0x0B)),
              SNXW_ERR_INVALID);
+    /* alignment exponent 32 and 64: refused while decoding (malformed), as
+     * the 2.0 spec test suite requires; the 2.0 text would read them and
+     * refuse them as invalid (BUGS.md B1, owner decision 2026-12-04) */
+    CHECK_EQ(v1mem(TB(TY_V_I), TB(0x00, 0x41, 0x00, 0x28, 0x20, 0x00, 0x0B)),
+             SNXW_ERR_BAD_MEMARG);
+    CHECK_EQ(v1mem(TB(TY_V_I), TB(0x00, 0x41, 0x00, 0x28, 0x40, 0x00, 0x0B)),
+             SNXW_ERR_BAD_MEMARG);
+    /* exponent 31 still decodes and is invalid (too large for i32.load) */
+    CHECK_EQ(v1mem(TB(TY_V_I), TB(0x00, 0x41, 0x00, 0x28, 0x1F, 0x00, 0x0B)),
+             SNXW_ERR_INVALID);
     /* memory.size and memory.grow */
     CHECK_EQ(v1mem(TB(TY_V_I), TB(0x00, 0x41, 0x01, 0x40, 0x00, 0x1A, 0x3F, 0x00, 0x0B)),
              SNXW_OK);

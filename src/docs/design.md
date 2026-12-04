@@ -53,6 +53,11 @@ items, so a short hostile module cannot ask for gigabytes.
   `setjmp`/`longjmp` across host code, and never touches other instances.
   The instance keeps its store (memory, tables, globals as the trap left
   them) and takes new calls, as the spec's store model requires.
+- Who decides what a trap means: the ENGINE follows the spec (a trap ends
+  the call; the instance stays usable). SINTRANX decides, as its own
+  policy, that a trap ends the program; it simply makes no further call
+  and frees the instance. The engine does not carry that policy (owner,
+  2026-12-04).
 - Sharing between instances happens only when the host links them: a
   `SnxwHostExport` offers a function, table, memory or global of one
   instance as an import of another (spec 4.5.4). The import is then that
@@ -168,3 +173,13 @@ with `snxw_wast` (`src/tools/snxw_wast.c`, linked with the library, not
 part of it). Every call runs with budget 1 per `snxw_run`, so pause and
 resume are checked on every command. The `spec` ctest fails on any failure,
 any file that cannot be converted or run, and when `wast2json` is missing.
+
+Two places where snxwasm follows the 2.0 suite or its runner applies a
+general rule (BUGS.md B1 and B2, both closed by owner decision):
+
+- An alignment exponent of 32 or more in a memarg is refused while decoding
+  (`SNXW_ERR_BAD_MEMARG`, malformed), as the 2.0 suite requires. The 2.0
+  text reads memarg as two plain u32 numbers and would only make it
+  invalid; this is a deliberate gap with the text.
+- An `assert_invalid` written as a text module whose converter-made binary
+  is malformed is counted as not applicable (printed by line, never a pass).

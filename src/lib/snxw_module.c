@@ -281,6 +281,8 @@ const char *snxw_result_text(int code)
         return "bad global mutability";
     case SNXW_ERR_BAD_CONST_EXPR:
         return "instruction not allowed in a constant expression";
+    case SNXW_ERR_BAD_MEMARG:
+        return "memory alignment exponent of 32 or more";
     case SNXW_ERR_BAD_ELEM:
         return "bad element segment";
     case SNXW_ERR_BAD_DATA:

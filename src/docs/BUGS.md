@@ -7,47 +7,76 @@ below is open.
 
 ## Spec test suite (src/external/testsuite, pinned to the 2.0 suite)
 
-Last run: 90 files, 27430 commands passed, 7 failed, 0 files broken;
-581 text-format asserts not applicable (snxwasm reads only the binary
-format); the 58 `simd_*.wast` files are not run because SIMD is refused
-(see "Known limits"). Run it with `ctest -R spec </dev/null` (needs
-`-DSNXW_WAST2JSON=<path to wast2json>` at configure time).
+Last run: 90 files, 27435 commands passed, 0 failed, 0 files broken;
+583 asserts not applicable (581 text-format asserts, plus 2 by the rule in
+B2), never counted as passed; the 58 `simd_*.wast` files are not run
+because SIMD is refused (see "Known limits"). Run it with
+`ctest -R spec </dev/null` (needs `-DSNXW_WAST2JSON=<path to wast2json>` at
+configure time).
 
-### B1 - align.wast: alignment exponent 32 and 64 expected "malformed"
+### B1 - CLOSED (owner decision 2026-12-04): alignment exponent 32 or more
 
 - `align.wast:892`, `:911`, `:930`, `:949`, `:968` - `assert_malformed`
-  "malformed memop flags". The modules use `i32.load` with an alignment
-  exponent of 32 (0x20) or 64 (0x40) and more.
-- snxwasm decodes them (the memarg is two u32 numbers, spec 2.0 5.4.6) and
-  then refuses them in validation (`SNXW_ERR_INVALID`, spec 3.3.7:
-  2^align must not be larger than the access width), so the runner sees
-  "invalid", not "malformed".
-- Cause: the release 2.0 TEXT (binary/instructions.rst at tag wg-2.0,
-  checked 2026-12-04) has no rule that makes a large alignment malformed;
-  the 2.0 test suite expects one (the reference interpreter's decoder
-  checks the flags while decoding). The spec text and its own suite
-  disagree. OPEN for the owner: follow the suite (refuse align >= 32 while
-  decoding, with a decode code) or keep following the text and keep this
-  entry.
+  "malformed memop flags": `i32.load` with an alignment exponent of 32
+  (0x20) or 64 (0x40).
+- Gap with the 2.0 text: the text (5.4.6, binary/instructions.rst at tag
+  wg-2.0, checked 2026-12-04) reads memarg as two plain u32 numbers and has
+  no rule that makes a large alignment malformed; such a module would only
+  be invalid (3.3.7: 2^align not larger than the access width). The 2.0
+  test suite makes it malformed.
+- Decision: follow the suite. `snxw_module_validate` refuses an alignment
+  exponent of 32 or more as a decode error, `SNXW_ERR_BAD_MEMARG`, before
+  any validation rule (`snxw_vbody.c` v_memory; unit test in
+  `test_validate.c` validate_memory). Exponents 0..31 still decode; too large
+  for the access is invalid as before. The five commands pass.
 
-### B2 - memory_init.wast: data.drop / memory.init without data segments
+### B2 - CLOSED (owner decision 2026-12-04): converted binary of a text module is malformed
 
-- `memory_init.wast:190` - `assert_invalid` "unknown data segment" for a
-  module that uses `data.drop 0` and has no data segments.
-- `memory_init.wast:227` - `assert_invalid` "unknown memory 0" for a module
-  that uses `memory.init 1` and has no memory and no data segments.
-- snxwasm refuses both as malformed (`SNXW_ERR_DATA_COUNT`): the `.wasm`
-  that wast2json (wabt 1.0.42) writes for them has a data index in the code
-  but no data count section, and spec 2.0 5.5.16 says such a binary is
-  malformed (`binary.wast:494` and `:517` test exactly that rule and pass).
-- Cause: the suite means the TEXT module (where the error is the missing
-  segment or memory); the binary that the converter makes from it leaves
-  the data count section out, which turns it into a different error. Not a
-  fault in the engine as far as checked. OPEN for the owner: accept this as
-  a converter artefact (and decide how the gate treats it - the rules allow
-  no ignore list), or convert these two modules another way.
+- `memory_init.wast:190` - `assert_invalid` "unknown data segment" (a text
+  module that uses `data.drop 0` and has no data segments).
+- `memory_init.wast:227` - `assert_invalid` "unknown memory 0" (a text module
+  that uses `memory.init 1` and has no memory and no data segments).
+- The `.wasm` that wast2json (wabt 1.0.42) writes for them has a data index
+  in the code and no data count section; spec 2.0 5.5.16 makes such a binary
+  malformed, and snxwasm refuses it as such (`SNXW_ERR_DATA_COUNT`;
+  `binary.wast:494` and `:517` test that rule with the suite's own bytes and
+  pass).
+- Rule (general, in `src/tools/snxw_wast.c`, no list of names or lines): an
+  `assert_invalid` whose module is written in the `.wast` as a text module
+  (not `(module binary ...)`), and whose converter-made binary the engine
+  refuses as malformed, cannot be testing a validation rule - the binary
+  the suite meant would decode. It is counted in the "not applicable"
+  counter with the text-format asserts, printed with its line on every run,
+  and never counted as passed.
+- Proof from the data (run of 2026-12-04, all 90 files): the rule fires on
+  exactly 2 commands, `memory_init.wast:190` and `:227`, and on nothing
+  else. No `assert_invalid` written as `(module binary ...)` is covered by
+  it; those stay ordinary checks.
+- What the rule can hide: an engine fault that refuses a correct binary as
+  malformed, for a text-written `assert_invalid` only. Each hit is printed,
+  so a new hit shows in the log; a change in the count (2) is to be read,
+  not accepted.
 
-No other defects are known. The unit tests (`ctest </dev/null`, 79 tests)
+#### Draft bug report for wabt (text only, not filed)
+
+> **wast2json/wat2wasm: no DataCount section when the code uses a data index
+> but the module has no data segments**
+>
+> wabt 1.0.42, `wast2json memory_init.wast` (WebAssembly spec suite, 2.0).
+> For the module at `memory_init.wast:190`
+> `(module (func (export "test") (data.drop 0)))` the written binary holds
+> the type, function, export and code sections, and no DataCount section
+> (id 12). The code section uses a data index (`data.drop 0`, 0xFC 0x09).
+> Spec 2.0 section 5.5.16 says the data count section "must be present if
+> any data index occurs in the code section", so the binary is malformed
+> rather than invalid, and an engine reports "malformed" where the script
+> expects `assert_invalid` "unknown data segment". The same happens for
+> `memory_init.wast:227` (`memory.init 1`, no memory, no data segments).
+> Expected: emit a DataCount section (count 0) whenever the code section
+> uses `memory.init` or `data.drop`, so the binary keeps the error the text
+> module has.
+
+No open defects are known. The unit tests (`ctest </dev/null`, 79 tests)
 pass in the plain build, under the address and undefined-behaviour
 sanitizers, and under valgrind.
 
