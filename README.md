@@ -1,54 +1,133 @@
 # snxwasm
 
-A small WebAssembly engine library in C, written for **sintranx** (a modern
-SINTRAN III desktop application). sintranx runs programs stored as `.snx`
-files; a `.snx` file is a standard WebAssembly binary module with a few extra
-named custom sections.
+[![ci](https://github.com/RetroCoreLabs/snxwasm/actions/workflows/ci.yml/badge.svg)](https://github.com/RetroCoreLabs/snxwasm/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/RetroCoreLabs/snxwasm)](https://github.com/RetroCoreLabs/snxwasm/releases)
+[![licence](https://img.shields.io/github/license/RetroCoreLabs/snxwasm)](LICENSE)
 
-Status: the binary decoder, the validator, instantiation (with imports of
-functions, tables, memories and globals between instances) and a resumable
-interpreter for all WebAssembly 2.0 instructions, SIMD (v128) included, are
-done. The official 2.0 spec test suite runs: 52913 commands pass and none
-fail in all 148 files (1093 asserts are not applicable, see
-`src/docs/BUGS.md`). See `src/docs/PLAN.md`.
+**snxwasm is a small WebAssembly engine library in C that runs programs paused and resumed in
+time slices, each in its own isolated memory, for sintranx, a modern SINTRAN III desktop
+application.**
 
-## Goals
+[What it does](#what-you-can-use-it-for) · [Quick start](#quick-start) · [Building](#building-from-source) · [Test report](https://retrocorelabs.github.io/snxwasm/test-report/) · [Docs site](https://retrocorelabs.github.io/snxwasm/)
 
-- Our own code, written from the WebAssembly Core Specification, release 2.0
-  (webassembly.github.io/spec). No code is taken from other engines.
-- A program can be **paused** in the middle of a run and resumed later, so a
-  scheduler can give many programs time slices.
-- Each program instance is **isolated**: its own linear memory, every access
-  bounds-checked, a trap ends that instance only.
-- One door to the host: imported functions that the host provides.
-- Proven by the official WebAssembly spec test suite (`ctest -R spec`).
+The full C API, made from the header comments, is on the
+[docs site](https://retrocorelabs.github.io/snxwasm/api/).
 
-## Build and test
+## Why it exists
 
-Linux or WSL, with `gcc` (or `clang`) and `cmake`:
+sintranx runs programs stored as `.snx` files. A `.snx` file is a standard WebAssembly binary
+module with a few extra named custom sections. sintranx runs many such programs at once and
+gives each a time slice, so it needs an engine that can stop a program in the middle of a run
+and carry on later, and that keeps one program's fault from touching another.
 
-    cmake -S src -B build -DCMAKE_BUILD_TYPE=Debug
-    cmake --build build -j8
-    cd build && ctest --output-on-failure </dev/null
+snxwasm is that engine: our own code, written from the WebAssembly Core Specification,
+release 2.0 (webassembly.github.io/spec). No code is taken from other engines.
 
-With address and undefined-behaviour sanitizers: add `-DSNXW_SANITIZE=ON`.
+## What you can use it for
 
-The spec test suite is a git submodule (`git submodule update --init
-src/external/testsuite`) and needs `wast2json` from wabt
-(github.com/WebAssembly/wabt releases): configure with
-`-DSNXW_WAST2JSON=<path to wast2json>`, or have it on the PATH. Without it
-the `spec` test reports NOT RUN and fails.
-`./build/snxw_unit_tests <text>` runs only the tests whose name contains `<text>`.
+- **Decode and validate** WebAssembly 2.0 binary modules, SIMD (v128) included.
+- **Instantiate** them, with imports of functions, tables, memories and globals between
+  instances.
+- **Pause and resume**: the interpreter runs at most a given number of instructions per call
+  and the next call carries on at exactly the instruction where it stopped, so a scheduler can
+  give many programs time slices.
+- **Isolation**: each program instance has its own linear memory, every access is
+  bounds-checked, and a trap ends that instance only.
+- **One door to the host**: imported functions that the host provides.
+- **Read `.snx` files**: the extra custom sections described in `src/docs/snx-format.md`.
 
-## Documents
+## Status
 
-| File | What it holds |
-|------|---------------|
-| `src/docs/snx-format.md` | The `.snx` file format, byte by byte, for compiler writers |
-| `src/docs/design.md` | Engine design: resumable interpreter, isolation, host door, scheduler fit |
-| `src/docs/PLAN.md` | Outstanding work, "Next" at the top |
-| `src/docs/BUGS.md` | Known defects by number |
+Version 0.1.0 (the `project()` line of `src/CMakeLists.txt`); no tagged release yet.
+
+Measured on 2026-12-04 at commit 9398fd6 plus this change, Linux (WSL), gcc:
+
+- The official WebAssembly 2.0 spec test suite: 148 files (the 58 `simd_*.wast` included),
+  52913 commands pass, none fail, no file broken. 1093 asserts are not applicable and are
+  listed by file and line, never counted as passed: 1091 test the text format (snxwasm reads
+  only the binary format) and 2 fall under the rule in `src/docs/BUGS.md` B2.
+- The unit tests: 102 tests, 4692 checks, none failed.
+
+CI runs all of it on every push, and the
+[test report](https://retrocorelabs.github.io/snxwasm/test-report/) lists every test with its
+result for the latest commit on master. Outstanding work is in `src/docs/PLAN.md`.
+
+## Prerequisites
+
+| # | Requirement | Needed for | How to check |
+|---|---|---|---|
+| P1 | A C11 compiler: `gcc` or `clang` | Everything | `gcc --version` |
+| P2 | CMake 3.16 or newer | Everything | `cmake --version` |
+| P3 | `wast2json` from wabt (github.com/WebAssembly/wabt releases; CI uses 1.0.42) | The spec test suite only | `wast2json --version` |
+| P4 | Python 3 | The tests of the report and site scripts; the docs site | `python3 --version` |
+
+## Quick start
+
+Linux or WSL:
+
+```sh
+git clone --recursive https://github.com/RetroCoreLabs/snxwasm.git
+cd snxwasm
+cmake -S src -B build -DCMAKE_BUILD_TYPE=Debug -DSNXW_WAST2JSON=<path to wast2json>
+cmake --build build -j8
+cd build && ctest --output-on-failure </dev/null
+```
+
+## Building from source
+
+- With address and undefined-behaviour sanitizers: add `-DSNXW_SANITIZE=ON`.
+- Warnings as errors (as CI builds): add `-DSNXW_WERROR=ON`.
+- The spec test suite is a git submodule (`git submodule update --init
+  src/external/testsuite`) and needs `wast2json`: configure with
+  `-DSNXW_WAST2JSON=<path to wast2json>`, or have it on the PATH. Without it the `spec` test
+  reports NOT RUN and fails.
+- `./build/snxw_unit_tests <text>` runs only the tests whose name contains `<text>`;
+  `--results` adds one PASS or FAIL line per test.
+- A project that adds snxwasm with `add_subdirectory` (sintranx does) gets the library only:
+  `SNXW_BUILD_TESTS` is on only when snxwasm is the top project.
+
+## Repository layout
+
+| Path | What it holds |
+|---|---|
+| `src/include/snxw/` | The public C headers |
+| `src/lib/` | The library |
+| `src/tests/` | The unit tests |
+| `src/tools/` | The spec suite runner (`snxw_wast`, `run-spec.sh`) and the test report script |
+| `src/external/testsuite` | The official WebAssembly spec test suite (git submodule) |
+| `src/docs/` | The guides: format, design, plan, defects |
+| `src/docs-site/` | The docs site: MkDocs config and the page generator |
+| `src/eng/` | The documentation checker |
+
+## About WebAssembly and SINTRAN III
+
+WebAssembly is a small, portable binary instruction format, standardised by the W3C, that
+browsers and many stand-alone engines run in a sandbox. SINTRAN III was the operating system of
+Norsk Data's ND-100 and ND-500 minicomputers, made in Norway from the 1970s to the 1990s.
+sintranx is a modern desktop application in the spirit of SINTRAN III, and it uses WebAssembly
+as the portable program format of its `.snx` files, with snxwasm as the engine that runs them.
+Reference: the WebAssembly Core Specification, webassembly.github.io/spec.
+
+## Documentation
+
+- [Docs site](https://retrocorelabs.github.io/snxwasm/) - guides, the C API reference and the
+  test report.
+- [The .snx file format](src/docs/snx-format.md) - byte by byte, for compiler writers.
+- [Engine design](src/docs/design.md) - resumable interpreter, isolation, host door, scheduler
+  fit.
+- [Plan](src/docs/PLAN.md) - outstanding work, "Next" at the top.
+- [Known defects](src/docs/BUGS.md) - by number.
+
+## Contributing
+
+See [CONTRIBUTING.md](.github/CONTRIBUTING.md). Security problems go through
+[SECURITY.md](.github/SECURITY.md), never a public issue.
+
+## Acknowledgements
+
+The official WebAssembly spec test suite (github.com/WebAssembly/testsuite) proves the engine,
+and wabt's `wast2json` converts it for the runner.
 
 ## Licence
 
-MIT - see `LICENSE`. Copyright (C) 2026 RetroCore Labs.
+MIT. See [LICENSE](LICENSE). Copyright (C) 2026 RetroCore Labs.

@@ -1,0 +1,18 @@
+{
+  "_readme": [
+    "Waivers for check-docs.py (copied from the repo-standards repository), which reads",
+    "this file from its own directory. Run from the repository root:",
+    "  python3 src/eng/check-docs.py .",
+    "Every waiver needs a reason."
+  ],
+
+  "app_folders": ["src"],
+
+  "waivers": [
+    {
+      "files": ["src/docs-site/home.md"],
+      "checks": ["LINK"],
+      "reason": "The home page of the docs site. Its links point at pages that src/docs-site/gen_site.py writes into the site build folder (test-report.md, guides/, api/); they resolve there, and mkdocs build --strict in CI fails on any that does not."
+    }
+  ]
+}
