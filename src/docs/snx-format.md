@@ -466,13 +466,22 @@ them until then.
   builds: a count, then the addresses of the arguments, all offsets in the program's linear memory,
   stored in ND-500 byte order (big-endian), served by ndmonlib's ND-500 parameter path. If this
   hurts other languages or costs real overhead, a new .snx block behind a facade comes instead.
-  Module and field name and the exact function type are still to be written down here.
+  The import (owner, 2026-12-04, nd-lang's proposal): module "snx", field "mon_call", type
+  (i32 number, i32 base, i32 block) -> i32. number = the monitor call number; base = the byte
+  offset in "memory" where the program's address 0 lies; block = the program address of the
+  ND-500 call block (word 0 the operand count, then one 32-bit big-endian address per operand,
+  at most 16). Result: 0 done (K flag clear, out values written); above 0 done with the K flag
+  set, the value is the SINTRAN error code the program gets in W1; below 0 the door could not
+  carry out the call and sintranx stops the program with a named message, never returning:
+  -1 call number unknown, -2 block or operand address outside memory, -3 call known but not
+  built in ndmonlib. Monitor call 0 (exit) does not return; _start returning is the same as it.
 - **Start (B.4):** the program exports a function `_start` and its memory as `memory` (what clang
   and wasi-sdk produce by default). The exit status goes through SINTRAN's exit-program call.
 - **Name (B.7):** an `snx.name` section with the program name, source language and compiler version.
 - **Needs (B.5):** left out for now (the engine refuses an unknown call by name when it is made).
 - **Debug (B.8):** standard DWARF in the `.debug_*` custom sections.
-- Still open: B.6 limits, and the door's names and status values.
+- **Limits (B.6):** one memory, 64 MiB by default; SYSTEM can set another limit in sintranx's
+  settings. At most 16 operands per monitor call.
 
 ## B.1 General rules (proposal)
 
