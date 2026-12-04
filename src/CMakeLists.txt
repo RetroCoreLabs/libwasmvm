@@ -15,6 +15,9 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
 option(SNXW_SANITIZE "Build with address and undefined-behaviour sanitizers" OFF)
+# Tests and the spec runner: on when snxwasm is built by itself, off when another project
+# (sintranx) adds it as a subdirectory to get the library only.
+option(SNXW_BUILD_TESTS "Build the unit tests and the spec test runner" ${PROJECT_IS_TOP_LEVEL})
 option(SNXW_WERROR "Treat warnings as errors (CI only)" OFF)
 
 # Tier A warnings of the house C standard.
@@ -54,6 +57,7 @@ target_include_directories(snxwasm PUBLIC include)
 target_link_libraries(snxwasm PUBLIC m)
 target_compile_options(snxwasm PRIVATE ${SNXW_WARNINGS})
 
+if(SNXW_BUILD_TESTS)
 enable_testing()
 
 add_executable(snxw_unit_tests
@@ -95,3 +99,4 @@ add_test(NAME spec
                  ${CMAKE_CURRENT_SOURCE_DIR}/external/testsuite
                  $<TARGET_FILE:snxw_wast>
                  ${CMAKE_CURRENT_BINARY_DIR}/spec)
+endif()
