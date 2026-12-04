@@ -7,10 +7,10 @@ below is open.
 
 ## Spec test suite (src/external/testsuite, pinned to the 2.0 suite)
 
-Last run: 90 files, 27435 commands passed, 0 failed, 0 files broken;
-583 asserts not applicable (581 text-format asserts, plus 2 by the rule in
-B2), never counted as passed; the 58 `simd_*.wast` files are not run
-because SIMD is refused (see "Known limits"). Run it with
+Last run (2026-12-04): 148 files (the 58 `simd_*.wast` included),
+52913 commands passed, 0 failed, 0 files broken; 1093 asserts not
+applicable (1091 text-format asserts, plus 2 by the rule in B2), never
+counted as passed. Run it with
 `ctest -R spec </dev/null` (needs `-DSNXW_WAST2JSON=<path to wast2json>` at
 configure time).
 
@@ -76,18 +76,19 @@ configure time).
 > uses `memory.init` or `data.drop`, so the binary keeps the error the text
 > module has.
 
-No open defects are known. The unit tests (`ctest </dev/null`, 79 tests)
-pass in the plain build, under the address and undefined-behaviour
-sanitizers, and under valgrind.
+No open defects are known. The unit tests (`snxw_unit_tests`, 88 tests;
+`ctest </dev/null` runs them in 7 groups plus `spec`) pass in the plain
+build, under the address and undefined-behaviour sanitizers, and under
+valgrind.
 
 ## Known limits (not defects - behaviour by design, written down)
 
-- **SIMD (v128) is refused.** Any v128 in a function type, local, global,
-  block type, `select` type, or any 0xFD instruction makes
-  `snxw_module_validate` return `SNXW_ERR_UNSUPPORTED`. SIMD is part of
-  WebAssembly 2.0, so a valid 2.0 module can be refused (PLAN.md section 1).
-  The 58 `simd_*.wast` files of the suite are not run for this reason; the
-  spec runner lists them by name on every run.
+- **A v128 takes two public slots.** At the interface (`snxw_call`
+  arguments, `snxw_results`, host function arguments and results,
+  `snxw_host_resume`, `snxw_global_get`) a v128 value is two `uint64_t`
+  slots, bytes 0-7 first; slot counts include the extra one
+  (`snxw_engine.h`). A host function may have at most 16 results and at
+  most 32 result slots.
 - **An instance must outlive every instance that imported from it.** Imports
   of functions, tables, memories and globals of another instance
   (`SnxwHostExport`) share that instance's storage; the engine counts no
@@ -103,7 +104,7 @@ sanitizers, and under valgrind.
   hosts are not checked yet. The spec suite's nan:canonical and
   nan:arithmetic checks pass on that host.
 - **Bulk instructions cost one budget unit** whatever their length
-  (PLAN.md section 2).
+  (PLAN.md section 1).
 - The decoder does not decode instructions inside function bodies; the
   validator does (`snxw_vbody.c`). A body that cannot be decoded is reported
   by `snxw_module_validate` with a decode result code (for example

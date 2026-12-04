@@ -16,7 +16,7 @@ them.
 
 ```
 bytes --> decoder --> SnxwModule --> validator --> instance --> interpreter
-          (done)                     (done)        (done)       (done, no SIMD)
+          (done)                     (done)        (done)       (done)
 ```
 
 | Layer | Spec | What it does |
@@ -24,7 +24,7 @@ bytes --> decoder --> SnxwModule --> validator --> instance --> interpreter
 | Decoder (`snxw_module.c`, `snxw_sections.c`, `snxw_segments.c`, `snxw_types.c`, `snxw_leb.c`) | chapter 5 | Reads the binary format; checks every count, LEB128 number, type code, length and the section order. Keeps function bodies as byte ranges. |
 | Validator (`snxw_validate.c` module rules, `snxw_vbody.c` bodies) | chapter 3 | Index ranges, limits, constant expressions, C.refs, segments, start, exports; every instruction typed with the operand and control stacks of the spec appendix "Validation Algorithm". Builds side tables for the interpreter (below). |
 | Instance (`snxw_instance.c`) | 4.5.4 | Imports bound through the host table (host functions and globals, or exports of other instances), memory, tables, globals, element and data segments; the start function is prepared as the first call. |
-| Interpreter (`snxw_exec.c`, numerics in `snxw_numeric.c`) | 4.3, 4.4 | Runs the validated bytes. Resumable (section 4). |
+| Interpreter (`snxw_exec.c`, numerics in `snxw_numeric.c`, vector instructions in `snxw_simd.c`) | 4.3, 4.4 | Runs the validated bytes. Resumable (section 4). |
 
 Validator side tables, kept in `SnxwModule.meta` (`snxw_engine_internal.h`):
 for every defined function the types of its locals, the largest operand
@@ -86,7 +86,7 @@ Rules that make this possible:
    it. The C stack depth does not depend on the program.
 3. **A fuel budget per run call.** `run(instance, fuel)` executes at most
    `fuel` instructions (one unit each; weighting bulk instructions by length
-   is open, PLAN.md section 2), then saves the
+   is open, PLAN.md section 1), then saves the
    pc and returns "budget used up". The next `run` continues at exactly that
    instruction. Fuel is checked at least at every branch back and every call,
    so a loop cannot run forever inside one slice.
@@ -99,9 +99,22 @@ Rules that make this possible:
 
 How it is built (`snxw_engine_internal.h`, `snxw_exec.c`):
 
-- **Value stack** `uint64_t values[max_value_slots]`: one 64-bit slot per
-  value (i32/f32 in the low half; references as index + 1, 0 = null).
-  Each frame's locals sit on it, followed by its operands.
+- **Value stack** `SnxwSlot values[max_value_slots]`: one 128-bit slot
+  (`lo`, `hi`) per value. Numbers and references use `lo` (i32/f32 in its
+  low half; a funcref is a pointer to its function instance, an externref
+  the host's value + 1, 0 = null); a v128 uses both halves, bytes 0-7 in
+  `lo`. Every value is one slot, so locals, labels, branches, `drop` and
+  `select` need no knowledge of the value's type. Each frame's locals sit
+  on it, followed by its operands.
+- **Public slots**: at the interface (`snxw_call`, `snxw_results`, host
+  functions, `snxw_host_resume`, `snxw_global_get`) values are 64-bit
+  slots as before, and a v128 takes two of them (`lo` first); the engine
+  converts at those points (`snxw_to_public` / `snxw_from_public`).
+- **Vector instructions** (`snxw_simd.c`, spec 4.4.3): plain portable C,
+  lane by lane, no host SIMD intrinsics. Float lanes call the scalar
+  operators of `snxw_numeric.c`, because the spec defines each float
+  vector operator as the scalar one per lane; NaN, signed-zero and
+  rounding behaviour is therefore the scalar behaviour.
 - **Frame stack** `SnxwFrame frames[max_frames]`: function index, `pc`
   (byte offset of the next instruction in the module buffer), base of its
   locals, base of its labels, result count.
@@ -166,7 +179,8 @@ it:
 The official suite (github.com/WebAssembly/testsuite) is a git submodule at
 `src/external/testsuite`, pinned to commit 49b5977 (2025-09-03), whose
 top-level `.wast` files are byte for byte those of the spec repository's
-`test/core` at tag `wg-2.0`. `src/tools/run-spec.sh` converts each file
+`test/core` at tag `wg-2.0`. All 148 files run, the 58 `simd_*.wast`
+included. `src/tools/run-spec.sh` converts each file
 with `wast2json` of wabt (a tool on the build machine; CI downloads the
 official 1.0.42 release and checks its sha256) and runs the command list
 with `snxw_wast` (`src/tools/snxw_wast.c`, linked with the library, not
