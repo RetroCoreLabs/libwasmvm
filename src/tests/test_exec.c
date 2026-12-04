@@ -704,7 +704,7 @@ static void exec_host_globals_and_tables(void)
     static const uint8_t i[1] = {I32};
     int count = 0;
     SnxwHostFunc hf[1] = {{"env", "add", ii, 2, i, 1, host_add, &count}};
-    SnxwHostGlobal hg[1] = {{"env", "base", I32, false, 40}};
+    SnxwHostGlobal hg[1] = {{"env", "base", I32, false, 40, 0}};
     SnxwHostTable host = {hf, 1, hg, 1, NULL, 0};
     /* import env.add (func 0) and env.base (global 0, const i32);
      * global 1 = global.get 0; table holds func 0 (the host function);

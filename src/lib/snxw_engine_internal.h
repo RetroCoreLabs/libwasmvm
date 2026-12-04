@@ -19,6 +19,20 @@
 #error "snxwasm loads and stores memory with memcpy and needs a little-endian host"
 #endif
 
+/*
+ * One value-stack slot. Every value takes one slot: numbers and references
+ * use lo (i32/f32 in its low half, as in the public slot format); a v128
+ * (spec 2.0 section 2.3.2 vector types) uses both halves, lanes in
+ * little-endian order: bytes 0-7 in lo, bytes 8-15 in hi.
+ * At the public interface (snxw_engine.h) a v128 takes two uint64_t slots
+ * instead, lo first.
+ */
+typedef struct
+{
+    uint64_t lo;
+    uint64_t hi;
+} SnxwSlot;
+
 /* Spec 2.0 section 2.5.5 / 4.2.8: one page of linear memory. */
 #define SNXW_PAGE_SIZE 65536u
 /* Spec 2.0 section 3.2.5: memory limits are at most 2^16 pages. */
@@ -162,13 +176,13 @@ struct SnxwInstance
     SnxwTableInst **tables;    /* table index -> instance (own or imported) */
     SnxwTableInst *own_tables; /* tables defined here, or NULL slots */
     uint32_t table_count;
-    uint64_t **globals;        /* global index -> its value cell */
-    uint64_t *global_cells;    /* cells of the globals defined here (and copies
+    SnxwSlot **globals;        /* global index -> its value cell */
+    SnxwSlot *global_cells;    /* cells of the globals defined here (and copies
                                 * of host globals) */
     SnxwElemInst *elems;
     bool *data_dropped;
 
-    uint64_t *values;
+    SnxwSlot *values;
     uint32_t value_top;
     SnxwFrame *frames;
     uint32_t frame_top;
@@ -178,9 +192,14 @@ struct SnxwInstance
     int state;
     int trap;
     uint32_t result_count; /* results at values[0 .. result_count) when DONE */
+    uint64_t *flat;        /* public-format copy of arguments or results
+                            * (2 * max_value_slots + 2 entries) */
     uint32_t park_results; /* result count the parked host call owes */
+    const uint8_t *park_types; /* their value types */
+    const SnxwFuncType *call_type; /* type of the function snxw_call started */
     uint32_t pending_host; /* host function called by snxw_call itself, else UINT32_MAX */
-    uint64_t scratch[16];  /* host results for small calls */
+    uint64_t scratch[32];  /* host results in public slots: at most 16
+                            * values, each v128 taking two */
 };
 
 /* Numeric instructions (snxw_numeric.c), spec 4.3. Each returns
@@ -188,6 +207,59 @@ struct SnxwInstance
  * opcode byte; for the 0xFC saturating group, `op` is 0x100 + sub-opcode. */
 int snxw_num_unary(uint32_t op, uint64_t a, uint64_t *out);
 int snxw_num_binary(uint32_t op, uint64_t a, uint64_t b, uint64_t *out);
+
+/* One 0xFD (SIMD) instruction (snxw_simd.c), spec 2.0 section 4.4.3
+ * "Vector Instructions". cur owns the code and the memory; the
+ * sub-opcode has not been read yet (*pc is just after 0xFD). Operands are
+ * popped from vs / *sp and the result pushed. Returns a trap code. */
+int snxw_simd(SnxwInstance *cur, const uint8_t *code, size_t *pc, SnxwSlot *vs, uint32_t *sp);
+
+/* Number of public uint64_t slots for n value types (a v128 takes two). */
+static inline uint32_t snxw_public_slots(const uint8_t *types, uint32_t n)
+{
+    uint32_t k = n;
+    uint32_t i;
+
+    for (i = 0; i < n; i++)
+    {
+        k += (types[i] == SNXW_V128) ? 1u : 0u;
+    }
+    return k;
+}
+
+/* Copy n values of the given types from public slots src into stack
+ * slots dst; returns the public slots used. */
+static inline uint32_t snxw_from_public(SnxwSlot *dst, const uint64_t *src, const uint8_t *types,
+                                        uint32_t n)
+{
+    uint32_t k = 0;
+    uint32_t i;
+
+    for (i = 0; i < n; i++)
+    {
+        dst[i].lo = src[k++];
+        dst[i].hi = (types[i] == SNXW_V128) ? src[k++] : 0u;
+    }
+    return k;
+}
+
+/* Copy n stack slots into public slots; returns the public slots used. */
+static inline uint32_t snxw_to_public(uint64_t *dst, const SnxwSlot *src, const uint8_t *types,
+                                      uint32_t n)
+{
+    uint32_t k = 0;
+    uint32_t i;
+
+    for (i = 0; i < n; i++)
+    {
+        dst[k++] = src[i].lo;
+        if (types[i] == SNXW_V128)
+        {
+            dst[k++] = src[i].hi;
+        }
+    }
+    return k;
+}
 
 /* Enter function `func` of instance `owner` with its arguments already on
  * the value stack of `inst` (snxw_exec.c). Host functions run at once.
@@ -201,6 +273,6 @@ static inline uint64_t snxw_funcref_of(const SnxwInstance *inst, uint32_t x)
 }
 
 /* Evaluate a constant expression of the module (snxw_instance.c). */
-int snxw_eval_const(const SnxwInstance *inst, SnxwConstExpr e, uint64_t *out);
+int snxw_eval_const(const SnxwInstance *inst, SnxwConstExpr e, SnxwSlot *out);
 
 #endif /* SNXW_ENGINE_INTERNAL_H */

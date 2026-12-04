@@ -159,13 +159,13 @@ static void add_spectest(Runner *r)
     memcpy(&f32_bits, &f32, 4);
     memcpy(&f64_bits, &f64, 8);
     r->globals[r->global_count++] =
-        (SnxwHostGlobal){"spectest", "global_i32", SNXW_I32, false, 666};
+        (SnxwHostGlobal){"spectest", "global_i32", SNXW_I32, false, 666, 0};
     r->globals[r->global_count++] =
-        (SnxwHostGlobal){"spectest", "global_i64", SNXW_I64, false, 666};
+        (SnxwHostGlobal){"spectest", "global_i64", SNXW_I64, false, 666, 0};
     r->globals[r->global_count++] =
-        (SnxwHostGlobal){"spectest", "global_f32", SNXW_F32, false, f32_bits};
+        (SnxwHostGlobal){"spectest", "global_f32", SNXW_F32, false, f32_bits, 0};
     r->globals[r->global_count++] =
-        (SnxwHostGlobal){"spectest", "global_f64", SNXW_F64, false, f64_bits};
+        (SnxwHostGlobal){"spectest", "global_f64", SNXW_F64, false, f64_bits, 0};
 }
 
 /* Run the prepared call to its end, `budget` instructions per snxw_run. */
@@ -425,6 +425,56 @@ static Loaded *find_loaded(Runner *r, const char *name)
     return NULL;
 }
 
+/* A v128 script value: {"type": "v128", "lane_type": "i8".."f64",
+ * "value": [one string per lane]}. Lanes go into lo/hi (little-endian
+ * lane order); a lane written "nan:canonical" / "nan:arithmetic" sets
+ * nan[lane] to 1 / 2. *lane_bits gets 8, 16, 32 or 64, *is_float whether
+ * the lanes are f32/f64. Returns 0, or -1 when it cannot be read. */
+static int parse_v128(const SnxwJson *v, uint64_t *slots, int *lane_bits, int *is_float, int *nan)
+{
+    const char *lt = snxw_json_str(v, "lane_type");
+    const SnxwJson *list = snxw_json_get(v, "value");
+    const SnxwJson *e;
+    int bits;
+    int lane = 0;
+
+    slots[0] = 0;
+    slots[1] = 0;
+    if (lt == NULL || list == NULL || (lt[0] != 'i' && lt[0] != 'f'))
+    {
+        return -1;
+    }
+    bits = atoi(lt + 1);
+    if (bits != 8 && bits != 16 && bits != 32 && bits != 64)
+    {
+        return -1;
+    }
+    *lane_bits = bits;
+    *is_float = (lt[0] == 'f');
+    for (e = list->child; e != NULL; e = e->next, lane++)
+    {
+        uint64_t x;
+        int pos = lane * bits;
+        uint64_t mask = (bits == 64) ? ~0ull : ((1ull << bits) - 1u);
+
+        if (e->text == NULL || pos >= 128)
+        {
+            return -1;
+        }
+        nan[lane] = 0;
+        if (strcmp(e->text, "nan:canonical") == 0 || strcmp(e->text, "nan:arithmetic") == 0)
+        {
+            nan[lane] = (e->text[4] == 'c') ? 1 : 2;
+            continue;
+        }
+        /* lanes are written as unsigned or signed decimal numbers */
+        x = (e->text[0] == '-') ? (uint64_t)strtoll(e->text, NULL, 10)
+                                : strtoull(e->text, NULL, 10);
+        slots[pos / 64] |= (x & mask) << (pos % 64);
+    }
+    return (lane * bits == 128) ? 0 : -1;
+}
+
 /* Parse one script value {"type": ..., "value": ...} into a slot.
  * Returns 0, or 1 for a NaN pattern (kind in *nan: 1 canonical, 2 arithmetic),
  * 2 for "any non-null reference", -1 when it cannot be read. */
@@ -520,7 +570,7 @@ static void do_action(Runner *r, const SnxwJson *act, ActionResult *out)
             snxw_global_get(ld->inst, index, &out->results[0]) == SNXW_OK)
         {
             out->status = SNXW_RUN_DONE;
-            out->count = 1;
+            out->count = (snxw_global_type(ld->inst, index) == SNXW_V128) ? 2u : 1u;
         }
         return;
     }
@@ -533,11 +583,26 @@ static void do_action(Runner *r, const SnxwJson *act, ActionResult *out)
         const SnxwJson *a;
         const SnxwJson *list = snxw_json_get(act, "args");
 
-        for (a = (list != NULL) ? list->child : NULL; a != NULL && n < MAX_ARGS; a = a->next)
+        for (a = (list != NULL) ? list->child : NULL; a != NULL && n + 1u < MAX_ARGS;
+             a = a->next)
         {
             uint8_t t;
             int nan;
+            const char *at = snxw_json_str(a, "type");
 
+            if (at != NULL && strcmp(at, "v128") == 0)
+            {
+                int bits;
+                int is_float;
+                int lane_nan[16];
+
+                if (parse_v128(a, &args[n], &bits, &is_float, lane_nan) != 0)
+                {
+                    return;
+                }
+                n += 2u; /* a v128 is two slots (snxw_engine.h) */
+                continue;
+            }
             if (parse_value(a, &t, &args[n++], &nan) != 0)
             {
                 return;
@@ -592,11 +657,52 @@ static int trap_matches(int trap, const char *text)
     return 0;
 }
 
+/* Does the v128 at result slots k, k+1 match the expected value `e`,
+ * lane by lane (NaN lanes by the 4.3.3 patterns)? */
+static int v128_matches(const SnxwJson *e, const ActionResult *ar, uint32_t k)
+{
+    uint64_t want[2];
+    int bits = 0;
+    int is_float = 0;
+    int nan[16];
+    int lane;
+
+    if (k + 1u >= ar->count)
+    {
+        return 0;
+    }
+    if (parse_v128(e, want, &bits, &is_float, nan) != 0)
+    {
+        return 0;
+    }
+    for (lane = 0; lane < 128 / bits; lane++)
+    {
+        int pos = lane * bits;
+        uint64_t mask = (bits == 64) ? ~0ull : ((1ull << bits) - 1u);
+        uint64_t g = (ar->results[k + (uint32_t)(pos / 64)] >> (pos % 64)) & mask;
+        uint64_t w = (want[pos / 64] >> (pos % 64)) & mask;
+
+        if (is_float && nan[lane] != 0)
+        {
+            if (!nan_matches((bits == 32) ? SNXW_F32 : SNXW_F64, g, nan[lane]))
+            {
+                return 0;
+            }
+        }
+        else if (g != w)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void check_return(Runner *r, const SnxwJson *cmd, const ActionResult *ar)
 {
     const SnxwJson *exp = snxw_json_get(cmd, "expected");
     const SnxwJson *e;
     uint32_t i = 0;
+    uint32_t k = 0; /* slot position: a v128 takes two */
     char msg[256];
 
     if (ar->status != SNXW_RUN_DONE)
@@ -611,15 +717,34 @@ static void check_return(Runner *r, const SnxwJson *cmd, const ActionResult *ar)
         uint8_t t = 0;
         uint64_t want = 0;
         int nan = 0;
-        int kind = parse_value(e, &t, &want, &nan);
-        uint64_t got = (i < ar->count) ? ar->results[i] : 0;
+        int kind;
+        uint64_t got;
         int ok;
+        const char *et = snxw_json_str(e, "type");
+
+        if (et != NULL && strcmp(et, "v128") == 0)
+        {
+            if (!v128_matches(e, ar, k))
+            {
+                (void)snprintf(msg, sizeof msg,
+                               "assert_return: result %u is v128 0x%016" PRIx64 "%016" PRIx64
+                               ", expected other lanes",
+                               i, (k + 1u < ar->count) ? ar->results[k + 1u] : 0,
+                               (k < ar->count) ? ar->results[k] : 0);
+                fail_at(r, cmd, msg);
+                return;
+            }
+            k += 2u;
+            continue;
+        }
+        kind = parse_value(e, &t, &want, &nan);
+        got = (k < ar->count) ? ar->results[k] : 0;
 
         if (t == SNXW_I32 || t == SNXW_F32)
         {
             got &= 0xFFFFFFFFull;
         }
-        ok = (i < ar->count) &&
+        ok = (k < ar->count) &&
              ((kind == 0 && got == want) || (kind == 1 && nan_matches(t, got, nan)) ||
               (kind == 2 && got != 0));
         if (!ok)
@@ -631,8 +756,9 @@ static void check_return(Runner *r, const SnxwJson *cmd, const ActionResult *ar)
             fail_at(r, cmd, msg);
             return;
         }
+        k++;
     }
-    if (i != ar->count)
+    if (k != ar->count)
     {
         fail_at(r, cmd, "assert_return: wrong result count");
         return;

@@ -12,10 +12,9 @@
 #   SNXW_WAST      the runner program built from src/tools/snxw_wast.c
 #   WORK_DIR       scratch folder for the .json and .wasm files (made fresh)
 #
-# Every top-level .wast of the suite is converted and run, except the SIMD
-# files (simd_*.wast): snxwasm refuses SIMD by name today, and those files
-# are listed by name as NOT RUN. The script prints one line per failing
-# command, one summary line per file, and a total.
+# Every top-level .wast of the suite is converted and run, the SIMD files
+# (simd_*.wast) included. The script prints one line per failing command,
+# one summary line per file, and a total.
 #
 # Exit code: 0 only when every file ran and nothing failed. 1 when anything
 # failed, a file could not be converted, the runner crashed, or wast2json
@@ -49,16 +48,9 @@ bad_files=0
 passed=0
 failed=0
 text=0
-simd=""
 
 for wast in "$SUITE"/*.wast; do
     name=$(basename "$wast" .wast)
-    case $name in
-    simd_*)
-        simd="$simd $name.wast"
-        continue
-        ;;
-    esac
     files=$((files + 1))
     if ! "$W2J" "$wast" -o "$WORK/$name.json" >"$WORK/$name.w2j.txt" 2>&1; then
         echo "$name.wast: wast2json failed:"
@@ -83,7 +75,6 @@ for wast in "$SUITE"/*.wast; do
     text=$((text + $7))
 done
 
-echo "NOT RUN because snxwasm refuses SIMD (PLAN.md section 1):$simd"
 echo "TOTAL: files $files, passed $passed, failed $failed, broken files $bad_files," \
      "not applicable (text format, or converted binary malformed) $text"
 if [ $failed -ne 0 ] || [ $bad_files -ne 0 ]; then

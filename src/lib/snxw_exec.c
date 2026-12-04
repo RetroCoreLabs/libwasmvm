@@ -141,21 +141,22 @@ static int enter_host(SnxwInstance *inst, SnxwInstance *owner, uint32_t func,
 {
     const SnxwHostFunc *hf = owner->host_funcs[func];
     uint32_t base = inst->value_top - ft->param_count;
-    int ans = hf->fn(hf->user, owner, inst->values + base, inst->scratch);
-    uint32_t i;
+    int ans;
 
+    (void)snxw_to_public(inst->flat, inst->values + base, ft->params, ft->param_count);
+    ans = hf->fn(hf->user, owner, inst->flat, inst->scratch);
     inst->value_top = base;
     if (ans == SNXW_HOST_DONE)
     {
-        for (i = 0; i < ft->result_count; i++)
-        {
-            inst->values[inst->value_top++] = inst->scratch[i];
-        }
+        (void)snxw_from_public(inst->values + base, inst->scratch, ft->results,
+                               ft->result_count);
+        inst->value_top = base + ft->result_count;
         return SNXW_ST_READY;
     }
     if (ans == SNXW_HOST_PARK)
     {
         inst->park_results = ft->result_count;
+        inst->park_types = ft->results;
         inst->state = SNXW_ST_PARKED;
         return SNXW_ST_PARKED;
     }
@@ -200,7 +201,7 @@ int snxw_enter(SnxwInstance *inst, SnxwInstance *owner, uint32_t func)
     }
     /* declared locals start at zero (spec 4.4.10 invocation, default values) */
     memset(inst->values + inst->value_top, 0,
-           (size_t)(fm->local_count - ft->param_count) * sizeof(uint64_t));
+           (size_t)(fm->local_count - ft->param_count) * sizeof(SnxwSlot));
     fr = &inst->frames[inst->frame_top++];
     fr->owner = owner;
     fr->func = func;
@@ -327,7 +328,7 @@ static uint32_t table_grow(SnxwTableInst *t, uint32_t n, uint64_t ref)
 /* Bulk memory 0xFC 8-11 (spec 4.4.7). Pops its operands from vs/sp.
  * `inst` is the instance whose function runs (the frame owner). */
 static int bulk_memory(SnxwInstance *inst, uint32_t sub, const uint8_t *code, size_t *pc,
-                       uint64_t *vs, uint32_t *sp)
+                       SnxwSlot *vs, uint32_t *sp)
 {
     uint32_t x = 0;
     uint64_t n;
@@ -344,9 +345,9 @@ static int bulk_memory(SnxwInstance *inst, uint32_t sub, const uint8_t *code, si
         return SNXW_TRAP_NONE;
     }
     *pc += (sub == 10) ? 2u : 1u; /* the 0x00 memory index bytes */
-    n = (uint32_t)vs[--*sp];
-    s = (uint32_t)vs[--*sp]; /* memory.fill: the byte value */
-    d = (uint32_t)vs[--*sp];
+    n = (uint32_t)vs[--*sp].lo;
+    s = (uint32_t)vs[--*sp].lo; /* memory.fill: the byte value */
+    d = (uint32_t)vs[--*sp].lo;
     if (sub == 8)
     {
         const SnxwData *seg = &inst->mod->datas[x];
@@ -387,7 +388,7 @@ static int bulk_memory(SnxwInstance *inst, uint32_t sub, const uint8_t *code, si
 
 /* Table instructions 0xFC 12-17 (spec 4.4.6). */
 static int bulk_table(SnxwInstance *inst, uint32_t sub, const uint8_t *code, size_t *pc,
-                      uint64_t *vs, uint32_t *sp)
+                      SnxwSlot *vs, uint32_t *sp)
 {
     uint32_t x = rd_u32(code, pc);
     uint32_t y = (sub == 12 || sub == 14) ? rd_u32(code, pc) : 0u;
@@ -402,20 +403,20 @@ static int bulk_table(SnxwInstance *inst, uint32_t sub, const uint8_t *code, siz
     }
     if (sub == 16) /* table.size */
     {
-        vs[(*sp)++] = inst->tables[x]->size;
+        vs[(*sp)++].lo = inst->tables[x]->size;
         return SNXW_TRAP_NONE;
     }
     if (sub == 15) /* table.grow */
     {
-        uint32_t cnt = (uint32_t)vs[--*sp];
-        uint64_t ref = vs[--*sp];
+        uint32_t cnt = (uint32_t)vs[--*sp].lo;
+        uint64_t ref = vs[--*sp].lo;
 
-        vs[(*sp)++] = table_grow(inst->tables[x], cnt, ref);
+        vs[(*sp)++].lo = table_grow(inst->tables[x], cnt, ref);
         return SNXW_TRAP_NONE;
     }
-    n = (uint32_t)vs[--*sp];
-    s = vs[--*sp]; /* table.fill: the reference */
-    d = (uint32_t)vs[--*sp];
+    n = (uint32_t)vs[--*sp].lo;
+    s = vs[--*sp].lo; /* table.fill: the reference */
+    d = (uint32_t)vs[--*sp].lo;
     if (sub == 17)
     {
         SnxwTableInst *t = inst->tables[x];
@@ -473,7 +474,7 @@ typedef struct
     SnxwInstance *cur; /* owner of the running frame: its code and storage */
     SnxwFrame *fr;
     const SnxwFuncMeta *fm;
-    uint64_t *loc;
+    SnxwSlot *loc;
     size_t pc;
     uint32_t sp;
 } Hot;
@@ -512,7 +513,7 @@ static int do_branch(SnxwInstance *inst, Hot *h, uint32_t l)
     idx = inst->label_top - 1u - l;
     lab = &inst->labels[idx];
     memmove(inst->values + lab->height, inst->values + h->sp - lab->arity,
-            (size_t)lab->arity * sizeof(uint64_t));
+            (size_t)lab->arity * sizeof(SnxwSlot));
     h->sp = lab->height + lab->arity;
     h->pc = lab->cont;
     inst->label_top = lab->is_loop ? idx + 1u : idx;
@@ -526,7 +527,7 @@ static int do_return(SnxwInstance *inst, Hot *h)
     uint32_t arity = h->fr->arity;
     uint32_t base = h->fr->locals_base;
 
-    memmove(inst->values + base, inst->values + h->sp - arity, (size_t)arity * sizeof(uint64_t));
+    memmove(inst->values + base, inst->values + h->sp - arity, (size_t)arity * sizeof(SnxwSlot));
     inst->value_top = base + arity;
     inst->label_top = h->fr->label_base;
     inst->frame_top--;
@@ -585,7 +586,7 @@ static int control(SnxwInstance *inst, Hot *h, uint8_t op)
     case 0x04: /* if */
     {
         const SnxwCtl *c = find_ctl(h->fm, at);
-        uint64_t cond = (op == 0x04) ? inst->values[--h->sp] : 1u;
+        uint64_t cond = (op == 0x04) ? inst->values[--h->sp].lo : 1u;
 
         rd_blocktype(h->cur->mod, &h->pc, &np, &nr);
         push_label(inst, c->end_pc + 1u, h->sp - np, nr, false);
@@ -618,7 +619,7 @@ static int control(SnxwInstance *inst, Hot *h, uint8_t op)
         break;
     case 0x0D: /* br_if */
         x = rd_u32(code, &h->pc);
-        if (inst->values[--h->sp] == 0 || do_branch(inst, h, x) == 0)
+        if (inst->values[--h->sp].lo == 0 || do_branch(inst, h, x) == 0)
         {
             return -1;
         }
@@ -626,7 +627,7 @@ static int control(SnxwInstance *inst, Hot *h, uint8_t op)
     default: /* 0x0E br_table */
     {
         uint32_t count = rd_u32(code, &h->pc);
-        uint32_t i = (uint32_t)inst->values[--h->sp];
+        uint32_t i = (uint32_t)inst->values[--h->sp].lo;
         uint32_t k;
         uint32_t target = 0;
 
@@ -669,7 +670,7 @@ static int do_call(SnxwInstance *inst, Hot *h, uint8_t op)
     {
         SnxwTableInst *t = cur->tables[rd_u32(code, &h->pc)];
         const SnxwFuncInst *fi;
-        uint32_t i = (uint32_t)inst->values[--h->sp];
+        uint32_t i = (uint32_t)inst->values[--h->sp].lo;
         uint64_t ref;
 
         if (i >= t->size)
@@ -712,7 +713,7 @@ static int misc(SnxwInstance *inst, Hot *h, uint8_t op)
 {
     SnxwInstance *cur = h->cur;
     const uint8_t *code = cur->mod->bytes;
-    uint64_t *vs = inst->values;
+    SnxwSlot *vs = inst->values;
     uint32_t x = rd_u32(code, &h->pc);
     SnxwTableInst *t;
 
@@ -725,32 +726,32 @@ static int misc(SnxwInstance *inst, Hot *h, uint8_t op)
     case 0x24: *cur->globals[x] = vs[--h->sp]; return SNXW_TRAP_NONE;
     case 0x25: /* table.get */
         t = cur->tables[x];
-        if ((uint32_t)vs[h->sp - 1u] >= t->size)
+        if ((uint32_t)vs[h->sp - 1u].lo >= t->size)
         {
             return SNXW_TRAP_TABLE_OOB;
         }
-        vs[h->sp - 1u] = t->refs[(uint32_t)vs[h->sp - 1u]];
+        vs[h->sp - 1u].lo = t->refs[(uint32_t)vs[h->sp - 1u].lo];
         return SNXW_TRAP_NONE;
     case 0x26: /* table.set */
         t = cur->tables[x];
         h->sp -= 2u;
-        if ((uint32_t)vs[h->sp] >= t->size)
+        if ((uint32_t)vs[h->sp].lo >= t->size)
         {
             return SNXW_TRAP_TABLE_OOB;
         }
-        t->refs[(uint32_t)vs[h->sp]] = vs[h->sp + 1u];
+        t->refs[(uint32_t)vs[h->sp].lo] = vs[h->sp + 1u].lo;
         return SNXW_TRAP_NONE;
     case 0x3F: /* memory.size; x was the 0x00 memory index */
-        vs[h->sp++] = cur->memory->pages;
+        vs[h->sp++].lo = cur->memory->pages;
         return SNXW_TRAP_NONE;
     case 0x40: /* memory.grow */
-        vs[h->sp - 1u] = do_grow(cur->memory, (uint32_t)vs[h->sp - 1u]);
+        vs[h->sp - 1u].lo = do_grow(cur->memory, (uint32_t)vs[h->sp - 1u].lo);
         return SNXW_TRAP_NONE;
     case 0xD0: /* ref.null t: x was the type byte */
-        vs[h->sp++] = 0;
+        vs[h->sp++].lo = 0;
         return SNXW_TRAP_NONE;
     default: /* 0xD2 ref.func x */
-        vs[h->sp++] = snxw_funcref_of(cur, x);
+        vs[h->sp++].lo = snxw_funcref_of(cur, x);
         return SNXW_TRAP_NONE;
     }
 }
@@ -759,7 +760,7 @@ static int misc(SnxwInstance *inst, Hot *h, uint8_t op)
 static int simple(SnxwInstance *inst, Hot *h, uint8_t op)
 {
     const uint8_t *code = h->cur->mod->bytes;
-    uint64_t *vs = inst->values;
+    SnxwSlot *vs = inst->values;
     uint64_t r = 0;
     int t;
 
@@ -768,13 +769,13 @@ static int simple(SnxwInstance *inst, Hot *h, uint8_t op)
         if (is_binary(op))
         {
             h->sp--;
-            t = snxw_num_binary(op, vs[h->sp - 1u], vs[h->sp], &r);
+            t = snxw_num_binary(op, vs[h->sp - 1u].lo, vs[h->sp].lo, &r);
         }
         else
         {
-            t = snxw_num_unary(op, vs[h->sp - 1u], &r);
+            t = snxw_num_unary(op, vs[h->sp - 1u].lo, &r);
         }
-        vs[h->sp - 1u] = r;
+        vs[h->sp - 1u].lo = r;
         return t;
     }
     if (op >= 0x28 && op <= 0x3E)
@@ -785,48 +786,49 @@ static int simple(SnxwInstance *inst, Hot *h, uint8_t op)
         offset = rd_u32(code, &h->pc);
         if (op <= 0x35)
         {
-            return do_load(h->cur, op, offset, &vs[h->sp - 1u]);
+            return do_load(h->cur, op, offset, &vs[h->sp - 1u].lo);
         }
         h->sp -= 2u;
-        return do_store(h->cur, op, offset, (uint32_t)vs[h->sp], vs[h->sp + 1u]);
+        return do_store(h->cur, op, offset, (uint32_t)vs[h->sp].lo, vs[h->sp + 1u].lo);
     }
     switch (op)
     {
-    case 0x41: vs[h->sp++] = (uint32_t)(int32_t)rd_sleb(code, &h->pc); return 0;
-    case 0x42: vs[h->sp++] = (uint64_t)rd_sleb(code, &h->pc); return 0;
+    case 0x41: vs[h->sp++].lo = (uint32_t)(int32_t)rd_sleb(code, &h->pc); return 0;
+    case 0x42: vs[h->sp++].lo = (uint64_t)rd_sleb(code, &h->pc); return 0;
     case 0x43:
     {
         uint32_t u;
 
         memcpy(&u, code + h->pc, 4);
         h->pc += 4;
-        vs[h->sp++] = u;
+        vs[h->sp++].lo = u;
         return 0;
     }
     case 0x44:
         memcpy(&r, code + h->pc, 8);
         h->pc += 8;
-        vs[h->sp++] = r;
+        vs[h->sp++].lo = r;
         return 0;
     case 0x1A: h->sp--; return 0; /* drop */
     case 0x1C: h->pc += 2; /* select t*: the vector is always one type */
         /* fall through */
     case 0x1B: /* select */
         h->sp -= 2u;
-        if (vs[h->sp + 1u] == 0)
+        if (vs[h->sp + 1u].lo == 0)
         {
             vs[h->sp - 1u] = vs[h->sp];
         }
         return 0;
-    case 0xD1: vs[h->sp - 1u] = (vs[h->sp - 1u] == 0); return 0; /* ref.is_null */
+    case 0xD1: vs[h->sp - 1u].lo = (vs[h->sp - 1u].lo == 0); return 0; /* ref.is_null */
+    case 0xFD: return snxw_simd(h->cur, code, &h->pc, vs, &h->sp); /* spec 4.4.3 */
     case 0xFC:
     {
         uint32_t sub = rd_u32(code, &h->pc);
 
         if (sub <= 7)
         {
-            t = snxw_num_unary(0x100u + sub, vs[h->sp - 1u], &r);
-            vs[h->sp - 1u] = r;
+            t = snxw_num_unary(0x100u + sub, vs[h->sp - 1u].lo, &r);
+            vs[h->sp - 1u].lo = r;
             return t;
         }
         if (sub <= 11)

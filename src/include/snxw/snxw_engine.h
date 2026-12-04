@@ -25,8 +25,10 @@
  *               A handle stays valid while the instance that owns the
  *               function exists.
  *   externref - 0 is null, otherwise any value the host chooses
- * SIMD (v128) is not supported yet: a module that uses it is refused with
- * SNXW_ERR_UNSUPPORTED by the validator.
+ *   v128 - TWO slots: bytes 0-7 of the vector first, then bytes 8-15
+ *          (lanes in little-endian order).
+ * So the slot count of arguments and results is the value count plus one
+ * per v128 value; arg_count, result_count and snxw_results count slots.
  *
  * The library never prints and never exits.
  */
@@ -118,7 +120,8 @@ typedef struct
     const char *field;
     uint8_t valtype;
     bool is_mutable;
-    uint64_t value; /* initial value as a slot */
+    uint64_t value;    /* initial value as a slot (bytes 0-7 of a v128) */
+    uint64_t value_hi; /* bytes 8-15 of a v128 global, else 0 */
 } SnxwHostGlobal;
 
 /*
@@ -231,9 +234,12 @@ int snxw_trap_code(const SnxwInstance *inst);
  * imported memory is the exporter's memory. */
 uint8_t *snxw_instance_memory(SnxwInstance *inst, uint64_t *size);
 
-/* Read or write global `index` (imports first) as a slot. Returns SNXW_OK
- * or SNXW_ERR_INDEX. */
+/* Read global `index` (imports first) as a slot; a v128 global fills
+ * value[0] and value[1]. Returns SNXW_OK or SNXW_ERR_INDEX. */
 int snxw_global_get(const SnxwInstance *inst, uint32_t index, uint64_t *value);
+
+/* Value type (SNXW_I32 ...) of global `index`, or 0 when there is none. */
+uint8_t snxw_global_type(const SnxwInstance *inst, uint32_t index);
 
 /* Read a funcref handle: the instance that owns the function and the
  * function's index there. Returns SNXW_OK, or SNXW_ERR_ARG for null. */

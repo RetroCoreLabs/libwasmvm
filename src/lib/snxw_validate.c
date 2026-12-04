@@ -135,7 +135,7 @@ static int build_spaces(const SnxwModule *m, struct SnxwMeta *mt, SnxwError *err
 }
 
 /* Spec 3.2.1 limits and 3.2.5 memory types; 2.0 allows one memory (3.4). */
-static int check_limits(const struct SnxwMeta *mt, const SnxwModule *m, SnxwError *err)
+static int check_limits(const struct SnxwMeta *mt, SnxwError *err)
 {
     uint32_t i;
 
@@ -160,23 +160,6 @@ static int check_limits(const struct SnxwMeta *mt, const SnxwModule *m, SnxwErro
             (l->has_max && l->min > l->max))
         {
             return fail(err, SNXW_ERR_INVALID, 0);
-        }
-    }
-    for (i = 0; i < m->type_count; i++)
-    {
-        uint32_t k;
-
-        /* SIMD is refused as a whole (BUGS.md known limits) */
-        for (k = 0; k < m->types[i].param_count + m->types[i].result_count; k++)
-        {
-            uint8_t t = (k < m->types[i].param_count)
-                            ? m->types[i].params[k]
-                            : m->types[i].results[k - m->types[i].param_count];
-
-            if (t == SNXW_V128)
-            {
-                return fail(err, SNXW_ERR_UNSUPPORTED, 0);
-            }
         }
     }
     return SNXW_OK;
@@ -261,8 +244,13 @@ static int check_const(const SnxwModule *m, const struct SnxwMeta *mt, SnxwConst
             }
             got = mt->global_types[idx].valtype;
             break;
-        default: /* v128.const: SIMD is not supported yet */
-            return fail(err, SNXW_ERR_UNSUPPORTED, at);
+        default: /* 0xFD v128.const, the only constant 0xFD instruction
+                  * (spec 3.3.10 constant expressions; the decoder checked
+                  * the sub-opcode 12 and the 16 bytes) */
+            (void)snxw_leb_u32(&r, &idx);
+            (void)snxw_leb_skip(&r, 16);
+            got = SNXW_V128;
+            break;
         }
     }
     if (refs != NULL)
@@ -463,7 +451,7 @@ static int validate_all(SnxwModule *m, struct SnxwMeta *mt, SnxwError *err)
 
     if (rc == SNXW_OK)
     {
-        rc = check_limits(mt, m, err);
+        rc = check_limits(mt, err);
     }
     if (rc != SNXW_OK)
     {

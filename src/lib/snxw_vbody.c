@@ -281,10 +281,6 @@ static int read_blocktype(V *v, VCtrl *bt)
         if (b == s_one[i])
         {
             v->r.pos++;
-            if (b == SNXW_V128)
-            {
-                return vfail(v, SNXW_ERR_UNSUPPORTED);
-            }
             bt->nr = 1;
             bt->results = &s_one[i];
             return SNXW_OK;
@@ -568,9 +564,9 @@ static int v_parametric(V *v, uint8_t op)
         {
             return vfail(v, SNXW_ERR_INVALID);
         }
-        if (!is_num(t1) && !is_ref(t1))
+        if (!is_num(t1) && !is_ref(t1) && t1 != SNXW_V128)
         {
-            return vfail(v, t1 == SNXW_V128 ? SNXW_ERR_UNSUPPORTED : SNXW_ERR_BAD_TYPE);
+            return vfail(v, SNXW_ERR_BAD_TYPE);
         }
         rc = pop(v, SNXW_I32, NULL);
         rc = (rc == SNXW_OK) ? pop(v, t1, NULL) : rc;
@@ -584,8 +580,10 @@ static int v_parametric(V *v, uint8_t op)
     {
         return rc;
     }
-    /* untyped select only on numbers (spec 3.3.4.2) */
-    if ((t1 != T_UNKNOWN && !is_num(t1)) || (t2 != T_UNKNOWN && !is_num(t2)) ||
+    /* untyped select only on numbers and vectors (spec 3.3.4 select: t is a
+     * numtype or a vectype) */
+    if ((t1 != T_UNKNOWN && !is_num(t1) && t1 != SNXW_V128) ||
+        (t2 != T_UNKNOWN && !is_num(t2) && t2 != SNXW_V128) ||
         (t1 != T_UNKNOWN && t2 != T_UNKNOWN && t1 != t2))
     {
         return vfail(v, SNXW_ERR_TYPE);
@@ -925,6 +923,270 @@ static int v_table_ref(V *v, uint8_t op)
     }
 }
 
+/*
+ * The 0xFD prefix group: vector instructions (spec 2.0 section 3.3.3
+ * "Vector Instructions" for the types, 5.4.8 for the encoding). Each
+ * sub-opcode falls in one shape class; reserved numbers make the module
+ * malformed.
+ */
+enum
+{
+    VS_BAD = 0,
+    VS_LOAD,       /* memarg: [i32] -> [v128] */
+    VS_STORE,      /* memarg: [i32 v128] -> [] */
+    VS_LOAD_LANE,  /* memarg lane: [i32 v128] -> [v128] */
+    VS_STORE_LANE, /* memarg lane: [i32 v128] -> [] */
+    VS_CONST,      /* 16 bytes: [] -> [v128] */
+    VS_SHUFFLE,    /* 16 lane indices < 32: [v128 v128] -> [v128] */
+    VS_SPLAT,      /* [t] -> [v128] */
+    VS_EXTRACT,    /* lane: [v128] -> [t] */
+    VS_REPLACE,    /* lane: [v128 t] -> [v128] */
+    VS_UNARY,      /* [v128] -> [v128] */
+    VS_BINARY,     /* [v128 v128] -> [v128] */
+    VS_TERNARY,    /* [v128 v128 v128] -> [v128] */
+    VS_TEST,       /* [v128] -> [i32] */
+    VS_SHIFT       /* [v128 i32] -> [v128] */
+};
+
+/*
+ * Shape of sub-opcode `sub`. *t is the scalar type of splat, extract and
+ * replace; *lanes the lane count of a lane index (or of the memory lane);
+ * *align the natural alignment exponent of a memory access (3.3.3: the
+ * memarg alignment must not be larger).
+ */
+/* size exemption: opcode table */
+static int simd_shape(uint32_t sub, uint8_t *t, uint32_t *lanes, uint32_t *align)
+{
+    static const uint8_t lane_t[] = {SNXW_I32, SNXW_I32, SNXW_I32, SNXW_I32, SNXW_I32,
+                                     SNXW_I32, SNXW_I32, SNXW_I32, SNXW_I64, SNXW_I64,
+                                     SNXW_F32, SNXW_F32, SNXW_F64, SNXW_F64};
+    static const uint8_t lane_n[] = {16, 16, 16, 8, 8, 8, 4, 4, 2, 2, 4, 4, 2, 2};
+
+    *t = 0;
+    *lanes = 0;
+    *align = 0;
+    if (sub <= 10) /* v128.load, load8x8..32x2 (8 bytes), load splats */
+    {
+        static const uint8_t al[] = {4, 3, 3, 3, 3, 3, 3, 0, 1, 2, 3};
+
+        *align = al[sub];
+        return VS_LOAD;
+    }
+    if (sub == 11)
+    {
+        *align = 4;
+        return VS_STORE;
+    }
+    if (sub == 12)
+    {
+        return VS_CONST;
+    }
+    if (sub == 13)
+    {
+        return VS_SHUFFLE;
+    }
+    if (sub == 14)
+    {
+        return VS_BINARY; /* i8x16.swizzle */
+    }
+    if (sub >= 15 && sub <= 20) /* splats: i8x16 i16x8 i32x4 i64x2 f32x4 f64x2 */
+    {
+        static const uint8_t st[] = {SNXW_I32, SNXW_I32, SNXW_I32, SNXW_I64, SNXW_F32, SNXW_F64};
+
+        *t = st[sub - 15u];
+        return VS_SPLAT;
+    }
+    if (sub >= 21 && sub <= 34)
+    {
+        /* 21 i8x16.extract_lane_s, 22 _u, 23 replace, 24/25/26 i16x8,
+         * 27/28 i32x4, 29/30 i64x2, 31/32 f32x4, 33/34 f64x2 */
+        static const uint8_t is_rep[] = {0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1};
+
+        *t = lane_t[sub - 21u];
+        *lanes = lane_n[sub - 21u];
+        return is_rep[sub - 21u] ? VS_REPLACE : VS_EXTRACT;
+    }
+    if (sub >= 35 && sub <= 76) /* comparisons */
+    {
+        return VS_BINARY;
+    }
+    if (sub == 77)
+    {
+        return VS_UNARY; /* v128.not */
+    }
+    if (sub >= 78 && sub <= 81)
+    {
+        return VS_BINARY; /* and andnot or xor */
+    }
+    if (sub == 82)
+    {
+        return VS_TERNARY; /* bitselect */
+    }
+    if (sub == 83)
+    {
+        return VS_TEST; /* any_true */
+    }
+    if (sub >= 84 && sub <= 91) /* load8/16/32/64_lane, store8..64_lane */
+    {
+        *align = (sub - 84u) & 3u;
+        *lanes = 16u >> *align;
+        return (sub <= 87) ? VS_LOAD_LANE : VS_STORE_LANE;
+    }
+    if (sub == 92 || sub == 93) /* load32_zero, load64_zero */
+    {
+        *align = (sub == 92) ? 2u : 3u;
+        return VS_LOAD;
+    }
+    switch (sub)
+    {
+    case 99: case 100: case 131: case 132: case 163: case 164: case 195: case 196:
+        return VS_TEST; /* all_true, bitmask */
+    case 107: case 108: case 109: case 139: case 140: case 141:
+    case 171: case 172: case 173: case 203: case 204: case 205:
+        return VS_SHIFT;
+    case 94: case 95: case 96: case 97: case 98:
+    case 103: case 104: case 105: case 106: case 116: case 117: case 122:
+    case 124: case 125: case 126: case 127: case 128: case 129:
+    case 135: case 136: case 137: case 138: case 148:
+    case 160: case 161: case 167: case 168: case 169: case 170:
+    case 192: case 193: case 199: case 200: case 201: case 202:
+    case 224: case 225: case 227: case 236: case 237: case 239:
+    case 248: case 249: case 250: case 251: case 252: case 253: case 254: case 255:
+        return VS_UNARY;
+    case 101: case 102: case 110: case 111: case 112: case 113: case 114: case 115:
+    case 118: case 119: case 120: case 121: case 123: case 130: case 133: case 134:
+    case 142: case 143: case 144: case 145: case 146: case 147:
+    case 149: case 150: case 151: case 152: case 153: case 155:
+    case 156: case 157: case 158: case 159: case 174: case 177:
+    case 181: case 182: case 183: case 184: case 185: case 186:
+    case 188: case 189: case 190: case 191: case 206: case 209:
+    case 213: case 214: case 215: case 216: case 217: case 218: case 219:
+    case 220: case 221: case 222: case 223:
+    case 228: case 229: case 230: case 231: case 232: case 233: case 234: case 235:
+    case 240: case 241: case 242: case 243: case 244: case 245: case 246: case 247:
+        return VS_BINARY;
+    default:
+        return VS_BAD; /* reserved numbers (154, 162, 165, ...) and past 255 */
+    }
+}
+
+/* memarg of a vector memory instruction (spec 3.3.3, 5.4.6). */
+static int simd_memarg(V *v, uint32_t natural)
+{
+    uint32_t align = 0;
+    uint32_t offset = 0;
+
+    if (u32(v, &align) != SNXW_OK || u32(v, &offset) != SNXW_OK)
+    {
+        return SNXW_ERR_TRUNCATED;
+    }
+    if (align >= 32u) /* malformed, as for the scalar loads (BUGS.md B1) */
+    {
+        return vfail(v, SNXW_ERR_BAD_MEMARG);
+    }
+    if (v->mt->memory_total == 0)
+    {
+        return vfail(v, SNXW_ERR_INDEX);
+    }
+    return (align > natural) ? vfail(v, SNXW_ERR_INVALID) : SNXW_OK;
+}
+
+/* A lane index byte that must be below `lanes` (spec 3.3.3). */
+static int simd_lane(V *v, uint32_t lanes)
+{
+    uint8_t l = 0;
+
+    if (snxw_leb_byte(&v->r, &l) != SNXW_OK)
+    {
+        return vfail(v, SNXW_ERR_TRUNCATED);
+    }
+    return (l < lanes) ? SNXW_OK : vfail(v, SNXW_ERR_INVALID);
+}
+
+/* size exemption: one case per shape class */
+static int v_simd(V *v)
+{
+    static const uint8_t two[2] = {SNXW_V128, SNXW_V128};
+    static const uint8_t three[3] = {SNXW_V128, SNXW_V128, SNXW_V128};
+    uint32_t sub = 0;
+    uint32_t lanes = 0;
+    uint32_t align = 0;
+    uint8_t t = 0;
+    uint32_t i;
+    int rc;
+
+    if (u32(v, &sub) != SNXW_OK)
+    {
+        return SNXW_ERR_TRUNCATED;
+    }
+    switch (simd_shape(sub, &t, &lanes, &align))
+    {
+    case VS_LOAD:
+        rc = simd_memarg(v, align);
+        rc = (rc == SNXW_OK) ? pop(v, SNXW_I32, NULL) : rc;
+        return (rc == SNXW_OK) ? push(v, SNXW_V128) : rc;
+    case VS_STORE:
+        rc = simd_memarg(v, align);
+        rc = (rc == SNXW_OK) ? pop(v, SNXW_V128, NULL) : rc;
+        return (rc == SNXW_OK) ? pop(v, SNXW_I32, NULL) : rc;
+    case VS_LOAD_LANE:
+    case VS_STORE_LANE:
+        rc = simd_memarg(v, align);
+        rc = (rc == SNXW_OK) ? simd_lane(v, lanes) : rc;
+        rc = (rc == SNXW_OK) ? pop(v, SNXW_V128, NULL) : rc;
+        rc = (rc == SNXW_OK) ? pop(v, SNXW_I32, NULL) : rc;
+        if (rc == SNXW_OK && sub <= 87)
+        {
+            rc = push(v, SNXW_V128);
+        }
+        return rc;
+    case VS_CONST:
+        return (snxw_leb_skip(&v->r, 16) == SNXW_OK) ? push(v, SNXW_V128)
+                                                      : vfail(v, SNXW_ERR_TRUNCATED);
+    case VS_SHUFFLE:
+        for (i = 0; i < 16u; i++)
+        {
+            rc = simd_lane(v, 32);
+            if (rc != SNXW_OK)
+            {
+                return rc;
+            }
+        }
+        rc = pop_n(v, two, 2);
+        return (rc == SNXW_OK) ? push(v, SNXW_V128) : rc;
+    case VS_SPLAT:
+        rc = pop(v, t, NULL);
+        return (rc == SNXW_OK) ? push(v, SNXW_V128) : rc;
+    case VS_EXTRACT:
+        rc = simd_lane(v, lanes);
+        rc = (rc == SNXW_OK) ? pop(v, SNXW_V128, NULL) : rc;
+        return (rc == SNXW_OK) ? push(v, t) : rc;
+    case VS_REPLACE:
+        rc = simd_lane(v, lanes);
+        rc = (rc == SNXW_OK) ? pop(v, t, NULL) : rc;
+        rc = (rc == SNXW_OK) ? pop(v, SNXW_V128, NULL) : rc;
+        return (rc == SNXW_OK) ? push(v, SNXW_V128) : rc;
+    case VS_UNARY:
+        rc = pop(v, SNXW_V128, NULL);
+        return (rc == SNXW_OK) ? push(v, SNXW_V128) : rc;
+    case VS_BINARY:
+        rc = pop_n(v, two, 2);
+        return (rc == SNXW_OK) ? push(v, SNXW_V128) : rc;
+    case VS_TERNARY:
+        rc = pop_n(v, three, 3);
+        return (rc == SNXW_OK) ? push(v, SNXW_V128) : rc;
+    case VS_TEST:
+        rc = pop(v, SNXW_V128, NULL);
+        return (rc == SNXW_OK) ? push(v, SNXW_I32) : rc;
+    case VS_SHIFT:
+        rc = pop(v, SNXW_I32, NULL);
+        rc = (rc == SNXW_OK) ? pop(v, SNXW_V128, NULL) : rc;
+        return (rc == SNXW_OK) ? push(v, SNXW_V128) : rc;
+    default:
+        return vfail(v, SNXW_ERR_BAD_OPCODE);
+    }
+}
+
 /* Constants (spec 3.3.1.1). */
 static int v_const(V *v, uint8_t op)
 {
@@ -1020,7 +1282,7 @@ static int v_instr(V *v, uint8_t op)
     case 0xFC:
         return v_prefix_fc(v);
     case 0xFD:
-        return vfail(v, SNXW_ERR_UNSUPPORTED); /* SIMD: PLAN.md, BUGS.md */
+        return v_simd(v);
     default:
         if (op >= 0x28 && op <= 0x3E)
         {
@@ -1059,10 +1321,6 @@ static int read_locals(V *v, const SnxwFuncType *ft, const SnxwCode *code)
 
         (void)snxw_leb_u32(&r, &count);
         (void)snxw_leb_byte(&r, &t);
-        if (t == SNXW_V128)
-        {
-            return vfail(v, SNXW_ERR_UNSUPPORTED);
-        }
         memset(o->local_types + n, t, count);
         n += count;
     }

@@ -72,6 +72,7 @@ void snxw_instance_free(SnxwInstance *inst)
     free(inst->global_cells);
     free(inst->data_dropped);
     free(inst->values);
+    free(inst->flat);
     free(inst->frames);
     free(inst->labels);
     free(inst);
@@ -102,6 +103,7 @@ static const SnxwHostFunc *find_host_func(const SnxwModule *m, const SnxwImport 
         }
         if (h->fn == NULL || h->param_count != ft->param_count ||
             h->result_count != ft->result_count || h->result_count > 16u ||
+            snxw_public_slots(ft->results, ft->result_count) > 32u ||
             (ft->param_count != 0 && memcmp(h->params, ft->params, ft->param_count) != 0) ||
             (ft->result_count != 0 &&
              memcmp(h->results, ft->results, ft->result_count) != 0))
@@ -255,7 +257,8 @@ static int bind_imports(SnxwInstance *inst, const SnxwHostTable *host, SnxwError
         if (im->kind == SNXW_KIND_GLOBAL && find_host_global(m, im, host) != NULL)
         {
             /* a host global is copied into a cell of this instance */
-            inst->global_cells[ng] = find_host_global(m, im, host)->value;
+            inst->global_cells[ng].lo = find_host_global(m, im, host)->value;
+            inst->global_cells[ng].hi = find_host_global(m, im, host)->value_hi;
             inst->globals[ng] = &inst->global_cells[ng];
             ng++;
             continue;
@@ -273,12 +276,15 @@ static int bind_imports(SnxwInstance *inst, const SnxwHostTable *host, SnxwError
     return SNXW_OK;
 }
 
-int snxw_eval_const(const SnxwInstance *inst, SnxwConstExpr e, uint64_t *out)
+int snxw_eval_const(const SnxwInstance *inst, SnxwConstExpr e, SnxwSlot *out)
 {
     const uint8_t *b = inst->mod->bytes;
     SnxwReader r = {b, e.offset, e.offset + e.length};
     uint8_t op = 0;
     int32_t v32 = 0;
+
+    out->lo = 0;
+    out->hi = 0;
     int64_t v64 = 0;
     uint32_t x = 0;
 
@@ -287,29 +293,33 @@ int snxw_eval_const(const SnxwInstance *inst, SnxwConstExpr e, uint64_t *out)
     {
     case 0x41:
         (void)snxw_leb_s32(&r, &v32);
-        *out = (uint32_t)v32;
+        out->lo = (uint32_t)v32;
         break;
     case 0x42:
         (void)snxw_leb_s64(&r, &v64);
-        *out = (uint64_t)v64;
+        out->lo = (uint64_t)v64;
         break;
     case 0x43:
     {
         uint32_t u;
 
         memcpy(&u, b + r.pos, 4);
-        *out = u;
+        out->lo = u;
         break;
     }
     case 0x44:
-        memcpy(out, b + r.pos, 8);
+        memcpy(&out->lo, b + r.pos, 8);
         break;
     case 0xD0:
-        *out = 0;
         break;
     case 0xD2:
         (void)snxw_leb_u32(&r, &x);
-        *out = snxw_funcref_of(inst, x);
+        out->lo = snxw_funcref_of(inst, x);
+        break;
+    case 0xFD: /* v128.const: 0xFD 12:u32, then 16 bytes (spec 5.4.8) */
+        (void)snxw_leb_u32(&r, &x);
+        memcpy(&out->lo, b + r.pos, 8);
+        memcpy(&out->hi, b + r.pos + 8u, 8);
         break;
     default: /* 0x23 global.get, validated to an imported global */
         (void)snxw_leb_u32(&r, &x);
@@ -409,8 +419,11 @@ static int eval_items(SnxwInstance *inst, SnxwError *err)
             {
                 SnxwConstExpr ce;
 
+                SnxwSlot ref;
+
                 (void)snxw_read_const_expr(&r, &ce);
-                (void)snxw_eval_const(inst, ce, &e->refs[k]);
+                (void)snxw_eval_const(inst, ce, &ref);
+                e->refs[k] = ref.lo;
             }
             else
             {
@@ -430,6 +443,7 @@ static int init_segments(SnxwInstance *inst, SnxwError *err)
     const SnxwModule *m = inst->mod;
     uint32_t i;
     uint64_t off = 0;
+    SnxwSlot cv;
 
     for (i = 0; i < m->elem_count; i++)
     {
@@ -440,8 +454,8 @@ static int init_segments(SnxwInstance *inst, SnxwError *err)
         {
             SnxwTableInst *t = inst->tables[el->table];
 
-            (void)snxw_eval_const(inst, el->offset, &off);
-            off = (uint32_t)off;
+            (void)snxw_eval_const(inst, el->offset, &cv);
+            off = (uint32_t)cv.lo;
             if (off + e->count > t->size)
             {
                 return fail(err, SNXW_ERR_TRAP); /* table.init traps (4.5.4) */
@@ -464,8 +478,8 @@ static int init_segments(SnxwInstance *inst, SnxwError *err)
         {
             continue;
         }
-        (void)snxw_eval_const(inst, d->offset, &off);
-        off = (uint32_t)off;
+        (void)snxw_eval_const(inst, d->offset, &cv);
+        off = (uint32_t)cv.lo;
         if (off + d->bytes.length > inst->memory->size)
         {
             return fail(err, SNXW_ERR_TRAP); /* memory.init traps (4.5.4) */
@@ -489,13 +503,14 @@ static int alloc_arrays(SnxwInstance *inst, SnxwError *err)
     inst->host_funcs = calloc(mt->import_funcs + 1u, sizeof(SnxwHostFunc *));
     inst->own_funcs = calloc(mt->func_total + 1u, sizeof(SnxwFuncInst));
     inst->funcs = calloc(mt->func_total + 1u, sizeof(SnxwFuncInst *));
-    inst->globals = calloc(mt->global_total + 1u, sizeof(uint64_t *));
-    inst->global_cells = calloc(mt->global_total + 1u, sizeof(uint64_t));
+    inst->globals = calloc(mt->global_total + 1u, sizeof(SnxwSlot *));
+    inst->global_cells = calloc(mt->global_total + 1u, sizeof(SnxwSlot));
     inst->tables = calloc(mt->table_total + 1u, sizeof(SnxwTableInst *));
     inst->own_tables = calloc(mt->table_total + 1u, sizeof(SnxwTableInst));
     inst->elems = calloc(m->elem_count + 1u, sizeof(SnxwElemInst));
     inst->data_dropped = calloc(m->data_count + 1u, sizeof(bool));
-    inst->values = calloc(inst->cfg.max_value_slots + 1u, sizeof(uint64_t));
+    inst->values = calloc(inst->cfg.max_value_slots + 1u, sizeof(SnxwSlot));
+    inst->flat = calloc(2u * (size_t)inst->cfg.max_value_slots + 2u, sizeof(uint64_t));
     inst->frames = calloc(inst->cfg.max_frames + 1u, sizeof(SnxwFrame));
     inst->labels = calloc(inst->cfg.max_labels + 1u, sizeof(SnxwLabel));
     if (inst->own_funcs != NULL && inst->funcs != NULL)
@@ -513,7 +528,7 @@ static int alloc_arrays(SnxwInstance *inst, SnxwError *err)
         inst->global_cells == NULL || inst->own_tables == NULL ||
         inst->globals == NULL || inst->tables == NULL ||
         inst->elems == NULL || inst->data_dropped == NULL || inst->values == NULL ||
-        inst->frames == NULL || inst->labels == NULL)
+        inst->flat == NULL || inst->frames == NULL || inst->labels == NULL)
     {
         return fail(err, SNXW_ERR_NOMEM);
     }
@@ -648,9 +663,9 @@ int snxw_call(SnxwInstance *inst, uint32_t func_index, const uint64_t *args, uin
         return SNXW_ERR_INDEX;
     }
     ft = &inst->mod->types[inst->meta->func_types[func_index]];
-    if (arg_count != ft->param_count)
+    if (arg_count != snxw_public_slots(ft->params, ft->param_count))
     {
-        return SNXW_ERR_TYPE;
+        return SNXW_ERR_TYPE; /* a v128 argument takes two slots */
     }
     if (ft->param_count > inst->cfg.max_value_slots || ft->result_count > inst->cfg.max_value_slots)
     {
@@ -661,11 +676,9 @@ int snxw_call(SnxwInstance *inst, uint32_t func_index, const uint64_t *args, uin
     inst->label_top = 0;
     inst->result_count = 0;
     inst->trap = SNXW_TRAP_NONE;
-    if (arg_count != 0)
-    {
-        memcpy(inst->values, args, (size_t)arg_count * sizeof(uint64_t));
-    }
-    inst->value_top = arg_count;
+    (void)snxw_from_public(inst->values, args, ft->params, ft->param_count);
+    inst->value_top = ft->param_count;
+    inst->call_type = ft;
     inst->state = SNXW_ST_READY;
     if (func_index < inst->meta->import_funcs && inst->host_funcs[func_index] != NULL)
     {
@@ -680,24 +693,22 @@ int snxw_call(SnxwInstance *inst, uint32_t func_index, const uint64_t *args, uin
 
 int snxw_host_resume(SnxwInstance *inst, const uint64_t *results, uint32_t result_count)
 {
-    uint32_t i;
-
     if (inst == NULL || inst->state != SNXW_ST_PARKED)
     {
         return SNXW_ERR_STATE;
     }
-    if (result_count != inst->park_results || (results == NULL && result_count != 0))
+    if (result_count != snxw_public_slots(inst->park_types, inst->park_results) ||
+        (results == NULL && result_count != 0))
     {
-        return SNXW_ERR_TYPE;
+        return SNXW_ERR_TYPE; /* a v128 result takes two slots */
     }
-    for (i = 0; i < result_count; i++)
-    {
-        inst->values[inst->value_top++] = results[i];
-    }
+    (void)snxw_from_public(inst->values + inst->value_top, results, inst->park_types,
+                           inst->park_results);
+    inst->value_top += inst->park_results;
     inst->state = SNXW_ST_READY;
     if (inst->frame_top == 0)
     {
-        inst->result_count = result_count; /* the parked host call was the whole call */
+        inst->result_count = inst->park_results; /* the parked host call was the whole call */
     }
     return SNXW_OK;
 }
@@ -713,6 +724,8 @@ void snxw_host_trap(SnxwInstance *inst)
 
 const uint64_t *snxw_results(const SnxwInstance *inst, uint32_t *count)
 {
+    uint32_t n;
+
     if (inst == NULL || inst->state != SNXW_ST_DONE)
     {
         if (count != NULL)
@@ -721,11 +734,13 @@ const uint64_t *snxw_results(const SnxwInstance *inst, uint32_t *count)
         }
         return NULL;
     }
+    /* results in public slots: a v128 takes two (snxw_engine.h) */
+    n = snxw_to_public(inst->flat, inst->values, inst->call_type->results, inst->result_count);
     if (count != NULL)
     {
-        *count = inst->result_count;
+        *count = n;
     }
-    return inst->values;
+    return inst->flat;
 }
 
 int snxw_trap_code(const SnxwInstance *inst)
@@ -756,8 +771,21 @@ int snxw_global_get(const SnxwInstance *inst, uint32_t index, uint64_t *value)
     {
         return SNXW_ERR_INDEX;
     }
-    *value = *inst->globals[index];
+    value[0] = inst->globals[index]->lo;
+    if (inst->meta->global_types[index].valtype == SNXW_V128)
+    {
+        value[1] = inst->globals[index]->hi;
+    }
     return SNXW_OK;
+}
+
+uint8_t snxw_global_type(const SnxwInstance *inst, uint32_t index)
+{
+    if (inst == NULL || index >= inst->meta->global_total)
+    {
+        return 0;
+    }
+    return inst->meta->global_types[index].valtype;
 }
 
 int snxw_funcref_info(uint64_t ref, SnxwInstance **owner, uint32_t *index)

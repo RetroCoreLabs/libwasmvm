@@ -46,7 +46,8 @@ add_library(snxwasm STATIC
     lib/snxw_vbody.c
     lib/snxw_instance.c
     lib/snxw_exec.c
-    lib/snxw_numeric.c)
+    lib/snxw_numeric.c
+    lib/snxw_simd.c)
 target_include_directories(snxwasm PUBLIC include)
 # libm: sqrt, ceil, floor, trunc, nearbyint for the float instructions (spec 4.3.3).
 target_link_libraries(snxwasm PUBLIC m)
@@ -63,7 +64,8 @@ add_executable(snxw_unit_tests
     tests/test_build.c
     tests/test_validate.c
     tests/test_exec.c
-    tests/test_link.c)
+    tests/test_link.c
+    tests/test_simd.c)
 target_link_libraries(snxw_unit_tests PRIVATE snxwasm)
 target_compile_options(snxw_unit_tests PRIVATE ${SNXW_WARNINGS})
 
@@ -73,6 +75,7 @@ add_test(NAME fuzz COMMAND snxw_unit_tests fuzz_)
 add_test(NAME validate COMMAND snxw_unit_tests validate_)
 add_test(NAME exec COMMAND snxw_unit_tests exec_)
 add_test(NAME link COMMAND snxw_unit_tests link_)
+add_test(NAME simd COMMAND snxw_unit_tests simd_)
 
 # Spec test suite runner (src/tools/snxw_wast.c): not part of the library.
 add_executable(snxw_wast tools/snxw_wast.c tools/snxw_json.c)

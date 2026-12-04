@@ -285,9 +285,9 @@ static void validate_module_rules(void)
     f.type = 0;
     f.body = TB(0x00, 0xFF, 0x0B);
     CHECK_EQ(tvalidate(&s), SNXW_ERR_BAD_OPCODE);
-    /* SIMD is refused by name */
+    /* v128.const then drop is valid (SIMD, spec 3.3.3) */
     f.body = TB(0x00, 0xFD, 0x0C, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1A, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_ERR_UNSUPPORTED);
+    CHECK_EQ(tvalidate(&s), SNXW_OK);
     /* an end inside the body before the last byte (bytes after the function end) */
     f.body = TB(0x00, 0x0B, 0x01, 0x0B);
     CHECK_EQ(tvalidate(&s), SNXW_ERR_BODY_END);

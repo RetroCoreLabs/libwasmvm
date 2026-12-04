@@ -57,7 +57,7 @@ typedef enum
     SNXW_ERR_TYPE = -25,            /* operand or result types do not match (spec 3.3) */
     SNXW_ERR_INVALID = -26,         /* another validation rule is broken (spec 3) */
     SNXW_ERR_BAD_OPCODE = -27,      /* unknown instruction opcode (spec 5.4) */
-    SNXW_ERR_UNSUPPORTED = -28,     /* valid, but not done by this engine yet (SIMD...) */
+    SNXW_ERR_UNSUPPORTED = -28,     /* valid, but not done by this engine */
     SNXW_ERR_IMPORT = -29,          /* an import is not in the host table or differs */
     SNXW_ERR_STATE = -30,           /* call made in the wrong state (not validated ...) */
     SNXW_ERR_TRAP = -31,            /* instantiation trapped (segment out of bounds) */

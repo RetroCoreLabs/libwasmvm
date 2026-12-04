@@ -62,6 +62,7 @@ int main(int argc, char **argv)
     run_table(g_validate_tests, g_validate_test_count, filter, &run, &failed);
     run_table(g_exec_tests, g_exec_test_count, filter, &run, &failed);
     run_table(g_link_tests, g_link_test_count, filter, &run, &failed);
+    run_table(g_simd_tests, g_simd_test_count, filter, &run, &failed);
     printf("%d tests, %d failed; %d checks, %d failed\n", run, failed, s_checks,
            s_failed_checks);
     return (failed == 0) ? 0 : 1;
