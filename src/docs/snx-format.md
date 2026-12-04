@@ -26,7 +26,7 @@ owner decides" is not decided; do not build on it yet.**
 
 - Part A - the standard WebAssembly module: [wasm-format.md](wasm-format.md)
 - Part B - sintranx custom sections
-- Part C - list of OPEN points
+- Part C - list of points: decided and open
 
 ---
 
@@ -170,23 +170,27 @@ the standard `.debug_*` custom sections that other tools read.
 
 ---
 
-# Part C - list of OPEN points
+# Part C - list of points: decided and open
 
-| # | Point | Where |
-|---|-------|-------|
-| C1 | Custom section name prefix (`snx.`?) | B.1 |
-| C2 | Mark a section "must understand"? | B.1 |
-| C3 | Place of sintranx sections in the file | B.1 |
-| C4 | Version section: name, required, newer-version rule, min engine version | B.2 |
-| C5 | Host door: module/field name | B.3 |
-| C6 | Host door: function type and status meaning | B.3 |
-| C7 | Host door: argument block layout, word size, byte order | B.3 |
-| C8 | One door or several imports | B.3 |
-| C9 | Error reporting through the door | B.3 |
-| C10 | Entry point: export name or start section; its type; exit status | B.4 |
-| C11 | Memory export required, and its name | B.4 |
-| C12 | Needs section: exists? name? contents? | B.5 |
-| C13 | Program-stated limits; default page limit | B.6 |
-| C14 | Name section: name, contents; standard `name` section use | B.7 |
-| C15 | Debug info: own format or DWARF | B.8 |
-| C16 | Versioning of this document and of the .snx rules | B.2 |
+The owner decided most points on 2026-12-04. The words "OPEN - owner decides" left in the
+proposal text of B.1 to B.8 are older than that block; where they differ, the "Decided by the
+owner, 2026-12-04" block in Part B and this table win.
+
+| # | Point | Where | State |
+|---|-------|-------|-------|
+| C1 | Custom section name prefix (`snx.`?) | B.1 | DECIDED: `snx.<name>`. Decided 2026-12-04, see "Decided by the owner" in Part B, Sections. |
+| C2 | Mark a section "must understand"? | B.1 | DECIDED: no mark; an unknown `snx.` section is skipped. Decided 2026-12-04, see "Decided by the owner" in Part B, Sections. |
+| C3 | Place of sintranx sections in the file | B.1 | DECIDED: right after the file header. Decided 2026-12-04, see "Decided by the owner" in Part B, Sections. |
+| C4 | Version section: name, required, newer-version rule, min engine version | B.2 | DECIDED: `snx.version`, required, a newer version is refused with a clear message (Decided 2026-12-04, see "Decided by the owner" in Part B, Sections; layout in "Section layouts"). STILL OPEN: a lowest engine version. |
+| C5 | Host door: module/field name | B.3 | DECIDED: module `snx`, field `mon_call`. Decided 2026-12-04, see "Decided by the owner" in Part B, The door. |
+| C6 | Host door: function type and status meaning | B.3 | DECIDED: (i32 base, i32 record) -> i32; 0 done, above 0 error code with K set, below 0 the program is stopped (-1, -2, -3). Decided 2026-12-04, see "Decided by the owner" in Part B, The door. |
+| C7 | Host door: argument block layout, word size, byte order | B.3 | DECIDED: the call record (16-byte header, call number, W1, flags) then the ND-500 call block; 32-bit words, big-endian. Decided 2026-12-04, see "Decided by the owner" in Part B, The door. |
+| C8 | One door or several imports | B.3 | DECIDED: one door, `snx`/`mon_call`. Decided 2026-12-04, see "Decided by the owner" in Part B, The door. |
+| C9 | Error reporting through the door | B.3 | DECIDED: the result value, W1 and the K flag in the call record. Decided 2026-12-04, see "Decided by the owner" in Part B, The door. |
+| C10 | Entry point: export name or start section; its type; exit status | B.4 | DECIDED: export `_start`; exit status through SINTRAN's exit-program call; `_start` returning is the same as monitor call 0. Decided 2026-12-04, see "Decided by the owner" in Part B, Start and The door. |
+| C11 | Memory export required, and its name | B.4 | DECIDED: required, named `memory`. Decided 2026-12-04, see "Decided by the owner" in Part B, Start. |
+| C12 | Needs section: exists? name? contents? | B.5 | DECIDED for now: no needs section; an unknown call is refused by name when it is made. Decided 2026-12-04, see "Decided by the owner" in Part B, Needs. |
+| C13 | Program-stated limits; default page limit | B.6 | DECIDED: one memory, 64 MiB by default, SYSTEM can set another limit in sintranx's settings; at most 16 operands per call. Decided 2026-12-04, see "Decided by the owner" in Part B, Limits. STILL OPEN: whether a program can state its own limits. |
+| C14 | Name section: name, contents; standard `name` section use | B.7 | DECIDED: `snx.name` with program name, source language and compiler version (layout in "Section layouts"). Decided 2026-12-04, see "Decided by the owner" in Part B, Name. STILL OPEN: use of the standard `name` section. |
+| C15 | Debug info: own format or DWARF | B.8 | DECIDED: standard DWARF in the `.debug_*` sections. Decided 2026-12-04, see "Decided by the owner" in Part B, Debug. |
+| C16 | Versioning of this document and of the .snx rules | B.2 | STILL OPEN. (The format version number itself is decided: `snx.version`, now 1.) |
