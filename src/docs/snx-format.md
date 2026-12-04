@@ -466,12 +466,22 @@ them until then.
   builds: a count, then the addresses of the arguments, all offsets in the program's linear memory,
   stored in ND-500 byte order (big-endian), served by ndmonlib's ND-500 parameter path. If this
   hurts other languages or costs real overhead, a new .snx block behind a facade comes instead.
-  The import (owner, 2026-12-04, nd-lang's proposal): module "snx", field "mon_call", type
-  (i32 number, i32 base, i32 block) -> i32. number = the monitor call number; base = the byte
-  offset in "memory" where the program's address 0 lies; block = the program address of the
-  ND-500 call block (word 0 the operand count, then one 32-bit big-endian address per operand,
-  at most 16). Result: 0 done (K flag clear, out values written); above 0 done with the K flag
-  set, the value is the SINTRAN error code the program gets in W1; below 0 the door could not
+  The import (owner, 2026-12-04; the call record replaced the first three-number form the same
+  day, analysis in sintranx src/docs/analysis-snx-door.md): module "snx", field "mon_call", type
+  (i32 base, i32 record) -> i32. base = the byte offset in "memory" where the program's address
+  0 lies; record = the program address of the call record. All words are 32-bit big-endian:
+
+      0  header size in bytes (16 now; a larger value means newer fields follow, which an
+         older sintranx skips; a value below 16 is refused as -2)
+      1  monitor call number
+      2  W1: the program's W1 before the call; sintranx writes the final W1 after it
+         (a result value, or the error code when K is set)
+      3  flags, written by sintranx: bit 0 = K; other bits 0
+      then, at record + header size, the ND-500 call block: the operand count, then one
+      address per operand (at most 16), unchanged
+
+  Result: 0 done (K flag clear, out values written); above 0 done with the K flag
+  set, the value is the SINTRAN error code (also in W1); below 0 the door could not
   carry out the call and sintranx stops the program with a named message, never returning:
   -1 call number unknown, -2 block or operand address outside memory, -3 call known but not
   built in ndmonlib. Monitor call 0 (exit) does not return; _start returning is the same as it.
