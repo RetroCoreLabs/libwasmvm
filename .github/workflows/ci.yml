@@ -1,13 +1,33 @@
+# CI: build, every test, the test report, and the documentation site.
+#
+#   test      warnings as errors; every ctest (unit suites, the full official
+#             spec suite, the report and site generator tests); then the test
+#             report from this run's own output, shown in the job summary
+#   sanitize  address + undefined-behaviour sanitizers, every ctest
+#   docs      the MkDocs site with the report in it (strict build)
+#   deploy    publishes the site to GitHub Pages, on a push to master only
 name: ci
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WABT_VERSION: "1.0.42"
+  # sha256 published with the wabt 1.0.42 release (linux x64 archive)
+  WABT_SHA256: "84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131"
+
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: src
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       # wast2json of wabt converts the spec suite (.wast) to JSON + .wasm;
@@ -15,14 +35,104 @@ jobs:
       - name: wabt
         working-directory: ${{ runner.temp }}
         run: |
-          curl -sSLO https://github.com/WebAssembly/wabt/releases/download/1.0.42/wabt-1.0.42-linux-x64.tar.gz
-          echo "84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131  wabt-1.0.42-linux-x64.tar.gz" | sha256sum -c
-          tar xzf wabt-1.0.42-linux-x64.tar.gz
+          curl -sSLO https://github.com/WebAssembly/wabt/releases/download/$WABT_VERSION/wabt-$WABT_VERSION-linux-x64.tar.gz
+          echo "$WABT_SHA256  wabt-$WABT_VERSION-linux-x64.tar.gz" | sha256sum -c
+          tar xzf wabt-$WABT_VERSION-linux-x64.tar.gz
       - name: Configure
         run: >
+          cmake -S . -B ../build -DSNXW_WERROR=ON
+          -DSNXW_WAST2JSON=${{ runner.temp }}/wabt-${{ env.WABT_VERSION }}/bin/wast2json
+      - name: Build
+        id: build
+        run: cmake --build ../build -j4
+      - name: Test (all ctest groups)
+        run: cd ../build && ctest --output-on-failure </dev/null
+      - name: Test report
+        if: ${{ !cancelled() && steps.build.outcome != 'failure' }}
+        run: |
+          ../build/snxw_unit_tests --results > ../build/unit-results.txt || true
+          python3 tools/test_report.py --unit ../build/unit-results.txt \
+            --spec-dir ../build/spec --commit "$GITHUB_SHA" \
+            --date "$(date -u '+%Y-%m-%d %H:%M UTC')" \
+            --md ../build/test-report.md --json ../build/test-report.json
+      - name: Job summary
+        if: ${{ !cancelled() && hashFiles('build/test-report.md') != '' }}
+        run: cat ../build/test-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && hashFiles('build/test-report.md') != '' }}
+        with:
+          name: test-report
+          path: |
+            build/test-report.md
+            build/test-report.json
+
+  sanitize:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: wabt
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSLO https://github.com/WebAssembly/wabt/releases/download/$WABT_VERSION/wabt-$WABT_VERSION-linux-x64.tar.gz
+          echo "$WABT_SHA256  wabt-$WABT_VERSION-linux-x64.tar.gz" | sha256sum -c
+          tar xzf wabt-$WABT_VERSION-linux-x64.tar.gz
+      - name: Configure (ASan + UBSan)
+        run: >
           cmake -S . -B ../build -DSNXW_WERROR=ON -DSNXW_SANITIZE=ON
-          -DSNXW_WAST2JSON=${{ runner.temp }}/wabt-1.0.42/bin/wast2json
+          -DSNXW_WAST2JSON=${{ runner.temp }}/wabt-${{ env.WABT_VERSION }}/bin/wast2json
       - name: Build
         run: cmake --build ../build -j4
-      - name: Test
+      - name: Test (all ctest groups, sanitizers on)
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1
         run: cd ../build && ctest --output-on-failure </dev/null
+
+  docs:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-report
+          path: ${{ runner.temp }}/report
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r src/docs-site/requirements.txt
+      - name: Site source
+        run: >
+          python3 src/docs-site/gen_site.py
+          --report "${{ runner.temp }}/report/test-report.md"
+          --out "${{ runner.temp }}/site-src"
+      - name: Site (strict)
+        run: mkdocs build --strict -f "${{ runner.temp }}/site-src/mkdocs.yml" -d "${{ runner.temp }}/site"
+      - uses: actions/configure-pages@v6
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
+      - uses: actions/upload-pages-artifact@v5
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: [docs, sanitize]
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v5
