@@ -1,6 +1,10 @@
 # snxwasm
 
 [![ci](https://github.com/RetroCoreLabs/snxwasm/actions/workflows/ci.yml/badge.svg)](https://github.com/RetroCoreLabs/snxwasm/actions/workflows/ci.yml)
+[![spec commands](https://img.shields.io/endpoint?url=https%3A%2F%2Fretrocorelabs.github.io%2Fsnxwasm%2Fbadges%2Fspec.json)](https://retrocorelabs.github.io/snxwasm/test-report/)
+[![spec files](https://img.shields.io/endpoint?url=https%3A%2F%2Fretrocorelabs.github.io%2Fsnxwasm%2Fbadges%2Fspec-files.json)](https://retrocorelabs.github.io/snxwasm/test-report/)
+[![not applicable](https://img.shields.io/endpoint?url=https%3A%2F%2Fretrocorelabs.github.io%2Fsnxwasm%2Fbadges%2Fnot-applicable.json)](https://retrocorelabs.github.io/snxwasm/test-report/)
+[![unit tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fretrocorelabs.github.io%2Fsnxwasm%2Fbadges%2Funit.json)](https://retrocorelabs.github.io/snxwasm/test-report/)
 [![release](https://img.shields.io/github/v/release/RetroCoreLabs/snxwasm)](https://github.com/RetroCoreLabs/snxwasm/releases)
 [![licence](https://img.shields.io/github/license/RetroCoreLabs/snxwasm)](LICENSE)
 
@@ -48,17 +52,15 @@ release 2.0 (webassembly.github.io/spec). No code is taken from other engines.
 
 Version 0.1.0 (the `project()` line of `src/CMakeLists.txt`); no tagged release yet.
 
-Measured on 2026-12-04 at commit 9398fd6 plus this change, Linux (WSL), gcc:
+- Every file of the official WebAssembly 2.0 spec test suite runs, the `simd_*.wast` files
+  included, and the unit tests run, on every push. The badges at the top show the numbers of
+  the latest run on master; CI writes them from the run's own output.
+- Asserts that are not applicable are listed by file and line in the
+  [test report](https://retrocorelabs.github.io/snxwasm/test-report/), never counted as
+  passed: those that test the text format (snxwasm reads only the binary format), and those
+  under the rule in `src/docs/BUGS.md` B2.
 
-- The official WebAssembly 2.0 spec test suite: 148 files (the 58 `simd_*.wast` included),
-  52913 commands pass, none fail, no file broken. 1093 asserts are not applicable and are
-  listed by file and line, never counted as passed: 1091 test the text format (snxwasm reads
-  only the binary format) and 2 fall under the rule in `src/docs/BUGS.md` B2.
-- The unit tests: 102 tests, 4692 checks, none failed.
-
-CI runs all of it on every push, and the
-[test report](https://retrocorelabs.github.io/snxwasm/test-report/) lists every test with its
-result for the latest commit on master. Outstanding work is in `src/docs/PLAN.md`.
+Outstanding work is in `src/docs/PLAN.md`.
 
 ## Prerequisites
 

@@ -377,6 +377,7 @@ def main(argv):
     os.makedirs(os.path.join(docs, "assets"))
     shutil.copy(os.path.join(HERE, "home.md"), os.path.join(docs, "index.md"))
     shutil.copy(os.path.join(SRC, "assets", "snxwasm.svg"), os.path.join(docs, "assets"))
+    shutil.copy(os.path.join(HERE, "extra.css"), os.path.join(docs, "assets"))
     shutil.copy(a.report, os.path.join(docs, "test-report.md"))
     # the architecture pictures (src/docs/images, drawn by make_images.py), for the home page
     os.makedirs(os.path.join(docs, "images"))

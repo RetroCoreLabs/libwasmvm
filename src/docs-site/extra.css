@@ -1,0 +1,23 @@
+/* Colour fixes for WCAG AA (4.5:1), found by repo-standards tools/check-contrast.js
+ * on the live site: Material's defaults below measured 4.1 to 4.5. */
+
+/* light scheme: search hint and code comments (0.54 black on grey = 4.4) */
+[data-md-color-scheme="default"] {
+  --md-code-hl-comment-color: rgba(0, 0, 0, 0.66);
+}
+[data-md-color-scheme="default"] .md-search-result__meta {
+  color: rgba(0, 0, 0, 0.66);
+}
+
+/* dark scheme: links (indigo 4.1), search hint (4.1), numbers (4.4) and
+ * built-in names (4.5) in code */
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #8fb0f5;
+  --md-code-hl-number-color: #f29488;
+}
+[data-md-color-scheme="slate"] .md-search-result__meta {
+  color: rgba(226, 228, 233, 0.78);
+}
+[data-md-color-scheme="slate"] .highlight .nb {
+  color: #aea3f2;
+}

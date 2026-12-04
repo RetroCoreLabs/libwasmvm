@@ -6,7 +6,7 @@ Copyright (C) 2026 RetroCore Labs
 
 Usage:
   test_report.py --unit UNIT.txt --spec-dir WORK --commit SHA --date DATE
-                 [--md OUT.md] [--json OUT.json]
+                 [--md OUT.md] [--json OUT.json] [--badges DIR]
 
   UNIT.txt   the output of `snxw_unit_tests --results`: one "PASS name" or
              "FAIL name" line per test, then the total line
@@ -15,6 +15,10 @@ Usage:
              NAME.wast it holds NAME.json (converted by wast2json),
              NAME.w2j.txt (the converter's messages) and NAME.out.txt (the
              output of `snxw_wast -v NAME.json`).
+
+DIR gets the shields.io endpoint badges spec.json, spec-files.json,
+not-applicable.json and unit.json, made from the same numbers (the README
+shows them through img.shields.io/endpoint; CI publishes them on Pages).
 
 Nothing in the report is typed by hand: every number comes from those files.
 
@@ -161,6 +165,28 @@ def build(unit_path, spec_dir, commit, date):
             "totals": totals, "rules": RULES}
 
 
+def badges(rep):
+    """shields.io endpoint badge files (name -> JSON object), from the same numbers."""
+    t = rep["totals"]
+
+    def badge(label, message, color):
+        return {"schemaVersion": 1, "label": label, "message": message, "color": color}
+
+    spec_ok = t["spec_failed"] == 0 and t["spec_broken"] == 0
+    return {
+        "spec": badge("spec commands", "%d passed, %d failed" % (t["spec_passed"],
+                                                                 t["spec_failed"]),
+                      "brightgreen" if spec_ok else "red"),
+        "spec-files": badge("spec files", "%d" % t["spec_files"],
+                            "brightgreen" if t["spec_broken"] == 0 else "red"),
+        # not applicable is neither a pass nor a failure: grey
+        "not-applicable": badge("not applicable", "%d" % t["spec_na"], "lightgrey"),
+        "unit": badge("unit tests", "%d of %d passed" % (t["unit_tests"] - t["unit_failed"],
+                                                         t["unit_tests"]),
+                      "brightgreen" if t["unit_failed"] == 0 else "red"),
+    }
+
+
 def markdown(rep):
     """The report as a Markdown page (the Pages site and the job summary)."""
     t = rep["totals"]
@@ -231,6 +257,7 @@ def main(argv):
     ap.add_argument("--date", required=True)
     ap.add_argument("--md")
     ap.add_argument("--json")
+    ap.add_argument("--badges", help="folder for the shields.io endpoint badge files")
     a = ap.parse_args(argv)
     try:
         rep = build(a.unit, a.spec_dir, a.commit, a.date)
@@ -243,6 +270,11 @@ def main(argv):
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump(rep, fh, indent=1)
+    if a.badges:
+        os.makedirs(a.badges, exist_ok=True)
+        for name, obj in badges(rep).items():
+            with open(os.path.join(a.badges, name + ".json"), "w", encoding="utf-8") as fh:
+                json.dump(obj, fh)
     t = rep["totals"]
     print("unit %d run, %d failed; spec %d files, %d passed, %d failed, %d broken, "
           "%d not applicable" % (t["unit_tests"], t["unit_failed"], t["spec_files"],

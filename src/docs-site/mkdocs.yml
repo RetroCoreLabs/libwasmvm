@@ -87,3 +87,6 @@ validation:
   links:
     not_found: warn
     anchors: warn
+
+extra_css:
+  - assets/extra.css

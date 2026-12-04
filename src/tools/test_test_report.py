@@ -134,6 +134,17 @@ class Report(TempDir):
         self.assertIn("i32.wast:9", md)
         self.assertIn("**Totals:**", md)
 
+    def test_badges_from_the_same_numbers(self):
+        rep = self.make(UNIT_OK, {"i32": I32_OK, "f32": F32_BAD})
+        b = test_report.badges(rep)
+        self.assertEqual({"schemaVersion": 1, "label": "spec commands",
+                          "message": "50 passed, 1 failed", "color": "red"}, b["spec"])
+        self.assertEqual("2", b["spec-files"]["message"])
+        self.assertEqual("2", b["not-applicable"]["message"])
+        self.assertEqual("lightgrey", b["not-applicable"]["color"])
+        self.assertEqual({"schemaVersion": 1, "label": "unit tests",
+                          "message": "2 of 2 passed", "color": "brightgreen"}, b["unit"])
+
     def test_red_unit_makes_report_red(self):
         rep = self.make(UNIT_BAD, {"i32": I32_OK})
         self.assertFalse(rep["ok"])

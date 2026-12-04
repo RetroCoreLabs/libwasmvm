@@ -54,7 +54,8 @@ jobs:
           python3 tools/test_report.py --unit ../build/unit-results.txt \
             --spec-dir ../build/spec --commit "$GITHUB_SHA" \
             --date "$(date -u '+%Y-%m-%d %H:%M UTC')" \
-            --md ../build/test-report.md --json ../build/test-report.json
+            --md ../build/test-report.md --json ../build/test-report.json \
+            --badges ../build/badges
       - name: Job summary
         if: ${{ !cancelled() && hashFiles('build/test-report.md') != '' }}
         run: cat ../build/test-report.md >> "$GITHUB_STEP_SUMMARY"
@@ -65,6 +66,7 @@ jobs:
           path: |
             build/test-report.md
             build/test-report.json
+            build/badges/
 
   sanitize:
     runs-on: ubuntu-latest
@@ -113,6 +115,11 @@ jobs:
           --out "${{ runner.temp }}/site-src"
       - name: Site (strict)
         run: mkdocs build --strict -f "${{ runner.temp }}/site-src/mkdocs.yml" -d "${{ runner.temp }}/site"
+      # the shields.io endpoint badges of the README, from this run's test report
+      - name: Badges into the site
+        run: |
+          mkdir -p "${{ runner.temp }}/site/badges"
+          cp "${{ runner.temp }}"/report/badges/*.json "${{ runner.temp }}/site/badges/"
       - uses: actions/configure-pages@v6
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
       - uses: actions/upload-pages-artifact@v5
