@@ -47,7 +47,8 @@ add_library(snxwasm STATIC
     lib/snxw_instance.c
     lib/snxw_exec.c
     lib/snxw_numeric.c
-    lib/snxw_simd.c)
+    lib/snxw_simd.c
+    lib/snxw_snx.c)
 target_include_directories(snxwasm PUBLIC include)
 # libm: sqrt, ceil, floor, trunc, nearbyint for the float instructions (spec 4.3.3).
 target_link_libraries(snxwasm PUBLIC m)
@@ -65,7 +66,8 @@ add_executable(snxw_unit_tests
     tests/test_validate.c
     tests/test_exec.c
     tests/test_link.c
-    tests/test_simd.c)
+    tests/test_simd.c
+    tests/test_snx.c)
 target_link_libraries(snxw_unit_tests PRIVATE snxwasm)
 target_compile_options(snxw_unit_tests PRIVATE ${SNXW_WARNINGS})
 

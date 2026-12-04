@@ -40,5 +40,7 @@ extern const TestCase g_link_tests[];
 extern const size_t g_link_test_count;
 extern const TestCase g_simd_tests[];
 extern const size_t g_simd_test_count;
+extern const TestCase g_snx_tests[];
+extern const size_t g_snx_test_count;
 
 #endif /* TEST_UTIL_H */

@@ -25,6 +25,7 @@ bytes --> decoder --> SnxwModule --> validator --> instance --> interpreter
 | Validator (`snxw_validate.c` module rules, `snxw_vbody.c` bodies) | chapter 3 | Index ranges, limits, constant expressions, C.refs, segments, start, exports; every instruction typed with the operand and control stacks of the spec appendix "Validation Algorithm". Builds side tables for the interpreter (below). |
 | Instance (`snxw_instance.c`) | 4.5.4 | Imports bound through the host table (host functions and globals, or exports of other instances), memory, tables, globals, element and data segments; the start function is prepared as the first call. |
 | Interpreter (`snxw_exec.c`, numerics in `snxw_numeric.c`, vector instructions in `snxw_simd.c`) | 4.3, 4.4 | Runs the validated bytes. Resumable (section 4). |
+| sintranx sections (`snxw_snx.c`, `snxw_snx.h`) | snx-format.md Part B | After decoding: `snxw_snx_info` reads `snx.version` (required, refused when newer than `SNXW_SNX_FORMAT_VERSION`) and `snx.name`; `snxw_snx_check_entry` reports the door import `snx`/`mon_call` (i32,i32,i32)->i32, other imports, the `_start` ()->() and `memory` exports. Reads only; refuses nothing by itself. |
 
 Validator side tables, kept in `SnxwModule.meta` (`snxw_engine_internal.h`):
 for every defined function the types of its locals, the largest operand

@@ -283,6 +283,12 @@ const char *snxw_result_text(int code)
         return "instruction not allowed in a constant expression";
     case SNXW_ERR_BAD_MEMARG:
         return "memory alignment exponent of 32 or more";
+    case SNXW_ERR_SNX_NO_VERSION:
+        return "no snx.version section";
+    case SNXW_ERR_SNX_TOO_NEW:
+        return "snx.version is newer than this engine knows";
+    case SNXW_ERR_SNX_MALFORMED:
+        return "badly formed snx. section";
     case SNXW_ERR_BAD_ELEM:
         return "bad element segment";
     case SNXW_ERR_BAD_DATA:

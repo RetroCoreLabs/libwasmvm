@@ -61,8 +61,11 @@ typedef enum
     SNXW_ERR_IMPORT = -29,          /* an import is not in the host table or differs */
     SNXW_ERR_STATE = -30,           /* call made in the wrong state (not validated ...) */
     SNXW_ERR_TRAP = -31,            /* instantiation trapped (segment out of bounds) */
-    SNXW_ERR_BAD_MEMARG = -32       /* memarg alignment exponent 32 or more: malformed
+    SNXW_ERR_BAD_MEMARG = -32,      /* memarg alignment exponent 32 or more: malformed
                                      * by the 2.0 test suite (BUGS.md B1) */
+    SNXW_ERR_SNX_NO_VERSION = -33,  /* no snx.version section (snx-format.md B.2) */
+    SNXW_ERR_SNX_TOO_NEW = -34,     /* snx.version newer than SNXW_SNX_FORMAT_VERSION */
+    SNXW_ERR_SNX_MALFORMED = -35    /* an snx. section does not follow its layout */
 } SnxwResult;
 
 /* Engine limits. A module that goes past one is refused with SNXW_ERR_LIMIT. */

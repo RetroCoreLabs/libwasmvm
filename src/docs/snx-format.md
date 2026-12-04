@@ -483,6 +483,25 @@ them until then.
 - **Limits (B.6):** one memory, 64 MiB by default; SYSTEM can set another limit in sintranx's
   settings. At most 16 operands per monitor call.
 
+### Section layouts (fixed 2026-12-04, read by `snxw_snx_info` in snxw_snx.h)
+
+Encodings as Part A: u32 is LEB128 (A.2), a name is a u32 length plus UTF-8 bytes (A.3).
+Each section's payload must end exactly after its last field; any byte left over, a bad
+LEB128 or bad UTF-8 is a badly formed section (`SNXW_ERR_SNX_MALFORMED`). Only the first
+section of each name is read.
+
+| Section | Payload, in this order | Rules |
+|---------|------------------------|-------|
+| `snx.version` | `format_version:u32` | Required (`SNXW_ERR_SNX_NO_VERSION` when missing). 0 is badly formed. Above `SNXW_SNX_FORMAT_VERSION` (now 1) is refused with `SNXW_ERR_SNX_TOO_NEW`. |
+| `snx.name` | `program:name language:name compiler:name` | Optional. Three names: program name, source language, compiler version. |
+
+Example, version 1: `00 0D 0B 73 6E 78 2E 76 65 72 73 69 6F 6E 01`.
+
+`snxw_snx_check_entry` reports, without refusing anything: whether the door import
+`snx`/`mon_call` with type (i32, i32, i32) -> i32 is there, whether that name is imported
+with another kind or type, how many other imports there are, and whether `_start` (a function
+of type () -> ()) and `memory` (a memory) are exported.
+
 ## B.1 General rules (proposal)
 
 - All sintranx data is in custom sections (id 0), so standard tools still
