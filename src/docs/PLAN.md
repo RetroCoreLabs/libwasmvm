@@ -1,18 +1,12 @@
 # snxwasm plan - outstanding work only
 
-**Next:** budget weight of the bulk instructions (section 1, first item):
-the spec suite is green in all 148 files, SIMD included, and the host door
-(section 2) waits for the owner.
+**Next:** the host door (section 2) waits for the owner; until then,
+section 1 speed work or the libFuzzer target (section 4).
 
 Finished items are deleted from this file, not ticked.
 
 ## 1. Interpreter
 
-- Budget weight: every instruction costs 1, so one `memory.fill`,
-  `memory.copy`, `memory.init`, `table.fill`, `table.copy` or `table.init`
-  over a large range runs as one unit. For fair time slices, charge these by
-  length, or split them across budget calls (state must then hold the
-  progress of the half-done instruction).
 - Speed: the loop decodes LEB128 immediates on every execution. A later
   step may translate validated bodies into a pre-decoded form; it must keep
   the pause/resume tests green.
@@ -28,7 +22,24 @@ Finished items are deleted from this file, not ticked.
   the spec suite run on both.
 - The value stack is 16 bytes per slot since SIMD (was 8); a module
   without v128 pays the double memory. If that matters for sintranx's
-  many small programs, measure before changing it.
+  many small programs, measure before changing it. Cheap ways to keep
+  8-byte slots for modules with no v128, none built:
+  - Per module, at instantiation: the validator already knows whether a
+    module has a v128 anywhere (types, locals, globals, 0xFD code). The
+    interpreter would then need two slot widths: either every stack access
+    goes through a stride (a multiply or shift on every push and pop, cost
+    on the speed of every module), or `snxw_exec.c` is compiled twice from
+    one source with the slot type as a macro (twice the interpreter code in
+    the binary, and every test and the spec suite run on both builds).
+  - v128 as two 8-byte slots, as the public format already does: one slot
+    width for every module, no second build. Cost: the operand heights in
+    the validator, the label heights, `snxw_enter`'s stack check and every
+    SIMD pop and push count v128 as two; a large change through
+    `snxw_vbody.c`, `snxw_exec.c` and `snxw_simd.c`, guarded by the spec
+    suite.
+  - A build switch with no SIMD at all (8-byte slots, 0xFD refused at
+    validation): cheapest to build, but such an engine fails the SIMD part
+    of the spec suite and refuses valid 2.0 modules.
 
 ## 2. Host door
 

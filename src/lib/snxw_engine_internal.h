@@ -148,6 +148,44 @@ typedef struct
     uint32_t count; /* 0 once dropped */
 } SnxwElemInst;
 
+/* Budget weight of the bulk instructions (design.md section 4): one unit
+ * moves at most this many bytes (memory.fill / copy / init) or table
+ * entries (table.fill / copy / init). 512 entries are 4096 bytes. */
+#define SNXW_BULK_BYTES_PER_UNIT 4096u
+#define SNXW_BULK_REFS_PER_UNIT 512u
+
+/* Kinds of bulk instruction in progress. */
+enum
+{
+    SNXW_BULK_MEM_FILL = 0,
+    SNXW_BULK_MEM_COPY = 1, /* memory.copy and memory.init (source in src_bytes) */
+    SNXW_BULK_TAB_FILL = 2,
+    SNXW_BULK_TAB_COPY = 3  /* table.copy and table.init (source in src_refs) */
+};
+
+/*
+ * A bulk instruction that was started but not finished when the budget ran
+ * out. Its bounds were checked over the whole range before the first
+ * element was written (spec 2.0 section 4.4.6 / 4.4.7), so what is left
+ * can no longer trap. Positions are element indexes, not pointers: a
+ * memory or table shared with another instance may be grown (and moved)
+ * by that instance between two snxw_run calls.
+ */
+typedef struct
+{
+    uint64_t left;            /* elements still to move; 0 = nothing in progress */
+    uint64_t d;               /* next destination index (one past it when down) */
+    uint64_t s;               /* next source index (one past it when down) */
+    uint64_t value;           /* fill byte or fill reference */
+    SnxwMemory *mem;          /* memory written (memory kinds) */
+    const uint8_t *src_bytes; /* memory.init: the segment's bytes; NULL = mem */
+    SnxwTableInst *dt;        /* table written (table kinds) */
+    SnxwTableInst *st;        /* table.copy source; NULL for table.init */
+    const SnxwElemInst *se;   /* table.init source */
+    uint8_t kind;             /* SNXW_BULK_* */
+    bool down;                /* copy from the high end (destination above source) */
+} SnxwBulk;
+
 /* Run states of an instance. */
 enum
 {
@@ -198,6 +236,7 @@ struct SnxwInstance
     const uint8_t *park_types; /* their value types */
     const SnxwFuncType *call_type; /* type of the function snxw_call started */
     uint32_t pending_host; /* host function called by snxw_call itself, else UINT32_MAX */
+    SnxwBulk bulk;         /* bulk instruction paused in the middle */
     uint64_t scratch[32];  /* host results in public slots: at most 16
                             * values, each v128 taking two */
 };

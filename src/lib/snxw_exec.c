@@ -17,9 +17,14 @@
  * instance. A wasm call pushes a frame and the same loop goes on: there is
  * no C recursion, so the C stack does not grow with the program.
  *
- * Budget: one unit per instruction executed. When the budget is used up
- * the loop returns SNXW_RUN_BUDGET with pc at the next instruction, and
- * the next snxw_run starts exactly there.
+ * Budget: one unit per instruction executed, except the bulk instructions
+ * (memory.fill / copy / init, table.fill / copy / init), which cost one
+ * unit per SNXW_BULK_BYTES_PER_UNIT bytes or SNXW_BULK_REFS_PER_UNIT
+ * entries, at least one. When the budget is used up the loop returns
+ * SNXW_RUN_BUDGET with pc at the next instruction, and the next snxw_run
+ * starts exactly there. A bulk instruction that is not finished keeps what
+ * is left in inst->bulk (pc is already past it) and the next snxw_run
+ * finishes it first (design.md section 4).
  *
  * The code was validated (snxw_vbody.c), so immediates are read here
  * without bounds checks: a validated body always ends with its 0x0B
@@ -325,10 +330,86 @@ static uint32_t table_grow(SnxwTableInst *t, uint32_t n, uint64_t ref)
     return old;
 }
 
+/* Move one budget unit of the bulk instruction in progress. */
+static void bulk_step(SnxwBulk *b)
+{
+    bool mem = (b->kind == SNXW_BULK_MEM_FILL || b->kind == SNXW_BULK_MEM_COPY);
+    uint64_t k = mem ? SNXW_BULK_BYTES_PER_UNIT : SNXW_BULK_REFS_PER_UNIT;
+    uint64_t i;
+
+    if (k > b->left)
+    {
+        k = b->left;
+    }
+    b->left -= k;
+    if (b->down)
+    {
+        b->d -= k; /* d and s are one past the piece; move them to its start */
+        b->s -= k;
+    }
+    switch (b->kind)
+    {
+    case SNXW_BULK_MEM_FILL:
+        memset(b->mem->data + b->d, (int)b->value, (size_t)k);
+        break;
+    case SNXW_BULK_MEM_COPY:
+        /* memmove: within one piece source and destination may overlap */
+        memmove(b->mem->data + b->d,
+                (b->src_bytes != NULL) ? b->src_bytes + b->s : b->mem->data + b->s, (size_t)k);
+        break;
+    case SNXW_BULK_TAB_FILL:
+        for (i = 0; i < k; i++)
+        {
+            b->dt->refs[b->d + i] = b->value;
+        }
+        break;
+    default:
+        memmove(b->dt->refs + b->d, (b->st != NULL) ? b->st->refs + b->s : b->se->refs + b->s,
+                (size_t)k * sizeof(uint64_t));
+        break;
+    }
+    if (!b->down)
+    {
+        b->d += k;
+        b->s += k;
+    }
+}
+
+/* Start a bulk instruction whose bounds are checked: the first unit is
+ * paid by the instruction itself, the rest by bulk_drain. A copy whose
+ * destination lies above its source goes from the high end, so a source
+ * byte is read before the copy writes over it (the result of spec 4.4.7.6
+ * memory.copy and 4.4.6.10 table.copy). */
+static void bulk_start(SnxwBulk *b, uint8_t kind, uint64_t d, uint64_t s, uint64_t n)
+{
+    b->kind = kind;
+    b->left = n;
+    b->down = (kind == SNXW_BULK_MEM_COPY || kind == SNXW_BULK_TAB_COPY) && d > s;
+    b->d = b->down ? d + n : d;
+    b->s = b->down ? s + n : s;
+    if (n != 0)
+    {
+        bulk_step(b);
+    }
+}
+
+/* Go on with the bulk instruction in progress while budget is left.
+ * Returns the budget that is left. */
+static uint64_t bulk_drain(SnxwBulk *b, uint64_t budget)
+{
+    while (b->left != 0 && budget > 0)
+    {
+        bulk_step(b);
+        budget--;
+    }
+    return budget;
+}
+
 /* Bulk memory 0xFC 8-11 (spec 4.4.7). Pops its operands from vs/sp.
- * `inst` is the instance whose function runs (the frame owner). */
-static int bulk_memory(SnxwInstance *inst, uint32_t sub, const uint8_t *code, size_t *pc,
-                       SnxwSlot *vs, uint32_t *sp)
+ * `inst` is the instance whose function runs (the frame owner); `b` is the
+ * bulk state of the instance whose stacks run the call. */
+static int bulk_memory(SnxwInstance *inst, SnxwBulk *b, uint32_t sub, const uint8_t *code,
+                       size_t *pc, SnxwSlot *vs, uint32_t *sp)
 {
     uint32_t x = 0;
     uint64_t n;
@@ -357,10 +438,9 @@ static int bulk_memory(SnxwInstance *inst, uint32_t sub, const uint8_t *code, si
         {
             return SNXW_TRAP_MEMORY_OOB;
         }
-        if (n != 0)
-        {
-            memcpy(inst->memory->data + d, inst->mod->bytes + seg->bytes.offset + s, (size_t)n);
-        }
+        b->mem = inst->memory;
+        b->src_bytes = inst->mod->bytes + seg->bytes.offset;
+        bulk_start(b, SNXW_BULK_MEM_COPY, d, s, n);
         return SNXW_TRAP_NONE;
     }
     if (sub == 10)
@@ -369,26 +449,24 @@ static int bulk_memory(SnxwInstance *inst, uint32_t sub, const uint8_t *code, si
         {
             return SNXW_TRAP_MEMORY_OOB;
         }
-        if (n != 0)
-        {
-            memmove(inst->memory->data + d, inst->memory->data + s, (size_t)n);
-        }
+        b->mem = inst->memory;
+        b->src_bytes = NULL;
+        bulk_start(b, SNXW_BULK_MEM_COPY, d, s, n);
         return SNXW_TRAP_NONE;
     }
     if (d + n > inst->memory->size)
     {
         return SNXW_TRAP_MEMORY_OOB;
     }
-    if (n != 0)
-    {
-        memset(inst->memory->data + d, (int)(s & 0xFFu), (size_t)n);
-    }
+    b->mem = inst->memory;
+    b->value = s & 0xFFu;
+    bulk_start(b, SNXW_BULK_MEM_FILL, d, 0, n);
     return SNXW_TRAP_NONE;
 }
 
 /* Table instructions 0xFC 12-17 (spec 4.4.6). */
-static int bulk_table(SnxwInstance *inst, uint32_t sub, const uint8_t *code, size_t *pc,
-                      SnxwSlot *vs, uint32_t *sp)
+static int bulk_table(SnxwInstance *inst, SnxwBulk *b, uint32_t sub, const uint8_t *code,
+                      size_t *pc, SnxwSlot *vs, uint32_t *sp)
 {
     uint32_t x = rd_u32(code, pc);
     uint32_t y = (sub == 12 || sub == 14) ? rd_u32(code, pc) : 0u;
@@ -425,10 +503,9 @@ static int bulk_table(SnxwInstance *inst, uint32_t sub, const uint8_t *code, siz
         {
             return SNXW_TRAP_TABLE_OOB;
         }
-        while (n-- > 0)
-        {
-            t->refs[d++] = s;
-        }
+        b->dt = t;
+        b->value = s;
+        bulk_start(b, SNXW_BULK_TAB_FILL, d, 0, n);
         return SNXW_TRAP_NONE;
     }
     s = (uint32_t)s;
@@ -441,10 +518,10 @@ static int bulk_table(SnxwInstance *inst, uint32_t sub, const uint8_t *code, siz
         {
             return SNXW_TRAP_TABLE_OOB;
         }
-        if (n != 0)
-        {
-            memcpy(t->refs + d, e->refs + s, (size_t)n * sizeof(uint64_t));
-        }
+        b->dt = t;
+        b->st = NULL;
+        b->se = e;
+        bulk_start(b, SNXW_BULK_TAB_COPY, d, s, n);
         return SNXW_TRAP_NONE;
     }
     /* table.copy x=destination y=source */
@@ -452,11 +529,10 @@ static int bulk_table(SnxwInstance *inst, uint32_t sub, const uint8_t *code, siz
     {
         return SNXW_TRAP_TABLE_OOB;
     }
-    if (n != 0)
-    {
-        memmove(inst->tables[x]->refs + d, inst->tables[y]->refs + s,
-                (size_t)n * sizeof(uint64_t));
-    }
+    b->dt = inst->tables[x];
+    b->st = inst->tables[y];
+    b->se = NULL;
+    bulk_start(b, SNXW_BULK_TAB_COPY, d, s, n);
     return SNXW_TRAP_NONE;
 }
 
@@ -833,9 +909,9 @@ static int simple(SnxwInstance *inst, Hot *h, uint8_t op)
         }
         if (sub <= 11)
         {
-            return bulk_memory(h->cur, sub, code, &h->pc, vs, &h->sp);
+            return bulk_memory(h->cur, &inst->bulk, sub, code, &h->pc, vs, &h->sp);
         }
-        return bulk_table(h->cur, sub, code, &h->pc, vs, &h->sp);
+        return bulk_table(h->cur, &inst->bulk, sub, code, &h->pc, vs, &h->sp);
     }
     default:
         return misc(inst, h, op);
@@ -886,6 +962,14 @@ int snxw_run(SnxwInstance *inst, uint64_t budget)
         return SNXW_RUN_BUDGET;
     }
     hot_load(inst, &h);
+    if (inst->bulk.left != 0) /* a bulk instruction paused in the middle */
+    {
+        budget = bulk_drain(&inst->bulk, budget);
+        if (inst->bulk.left != 0)
+        {
+            return SNXW_RUN_BUDGET; /* nothing in h has changed */
+        }
+    }
     while (budget > 0)
     {
         uint8_t op = h.cur->mod->bytes[h.pc++];
@@ -932,6 +1016,15 @@ int snxw_run(SnxwInstance *inst, uint64_t budget)
             hot_sync(inst, &h);
             set_trap(inst, rc);
             return SNXW_RUN_TRAP;
+        }
+        if (op == 0xFC && inst->bulk.left != 0) /* the rest of a long bulk instruction */
+        {
+            budget = bulk_drain(&inst->bulk, budget);
+            if (inst->bulk.left != 0)
+            {
+                hot_sync(inst, &h);
+                return SNXW_RUN_BUDGET;
+            }
         }
     }
     hot_sync(inst, &h);

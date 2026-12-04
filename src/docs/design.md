@@ -85,8 +85,8 @@ Rules that make this possible:
    frame stack in the struct and the main loop carries on. A `return` pops
    it. The C stack depth does not depend on the program.
 3. **A fuel budget per run call.** `run(instance, fuel)` executes at most
-   `fuel` instructions (one unit each; weighting bulk instructions by length
-   is open, PLAN.md section 1), then saves the
+   `fuel` units (one per instruction; the bulk instructions pay by length,
+   see "Bulk instructions" below), then saves the
    pc and returns "budget used up". The next `run` continues at exactly that
    instruction. Fuel is checked at least at every branch back and every call,
    so a loop cannot run forever inside one slice.
@@ -128,7 +128,8 @@ How it is built (`snxw_engine_internal.h`, `snxw_exec.c`):
   running out is a trap (`SNXW_TRAP_STACK_EXHAUSTED`, allowed by spec
   4.4.8 "call" resource exhaustion), never a crash.
 - `snxw_run(inst, budget)` counts one unit per instruction and returns
-  `SNXW_RUN_BUDGET` with `pc` at the next instruction. The loop keeps `pc`
+  `SNXW_RUN_BUDGET` with `pc` at the next instruction. Bulk instructions
+  are the exception, below. The loop keeps `pc`
   and the stack top in C locals and writes them back before any return
   and before entering a call.
 - A host function answers done (results go on the stack), park (the run
@@ -137,6 +138,50 @@ How it is built (`snxw_engine_internal.h`, `snxw_exec.c`):
 - Proof: every interpreter unit test runs its call twice, once with an
   unlimited budget and once with budget 1 per `snxw_run`, and compares
   status, trap code and results (`tsame` in `src/tests/test_build.c`).
+
+### Bulk instructions: charged by length, split across run calls
+
+`memory.fill`, `memory.copy`, `memory.init`, `table.fill`, `table.copy` and
+`table.init` cost one unit per started 4096 bytes (memory) or 512 entries
+(table, also 4096 bytes), at least one (`SNXW_BULK_BYTES_PER_UNIT`,
+`SNXW_BULK_REFS_PER_UNIT`). So a copy of 1 MiB is 256 units, not 1, and
+cannot keep a worker thread past its slice.
+
+How: the instruction pops its operands and checks the bounds of the whole
+range first; a trap is raised there, before any element is written (spec
+2.0 sections 4.4.6 and 4.4.7: the 2.0 bulk instructions trap up front, they
+never write part of the range). Then it moves the first piece, paid by the
+instruction's own unit, and puts what is left in `inst->bulk` (`SnxwBulk`:
+kind, elements left, next destination and source index, fill value, the
+memory or table). The loop pays one unit per further piece; when the budget
+runs out, `snxw_run` returns `SNXW_RUN_BUDGET` with `pc` already past the
+instruction and the rest still in `inst->bulk`, and the next `snxw_run`
+finishes it before it reads another instruction.
+
+Chosen over charging the whole cost up front, because up front does not
+meet the aim: a run with 1 unit left still has to do the whole copy at
+once (or refuse to start it, and then a run of budget 1 never gets past
+it). Splitting keeps a slice to at most 4096 bytes of copying past its
+budget. It keeps exact spec results:
+
+- traps come before any write, as above, so a trap never leaves a half-done
+  range, and what is left after the check can no longer trap;
+- a copy whose destination lies above its source goes from the high end,
+  piece by piece, so every source element is read before it is written
+  over: the same bytes as one `memmove` of the whole range;
+- the paused state holds indexes, not pointers, and every piece reads the
+  memory or table base again: a memory or table shared with another
+  instance may be grown (and moved) by that instance between two runs;
+- a run paused at budget 1 everywhere gives the same result as one
+  uninterrupted run (unit tests `exec_bulk_budget`, `exec_bulk_budget_table`
+  check the result through `tsame` and the exact unit count).
+
+What a host must know: between two `snxw_run` calls a bulk instruction may
+be half done. Another instance that shares the memory or table and runs in
+that gap sees the half-done range. A wasm 2.0 program cannot see this on
+its own (there are no threads in 2.0); only a host that interleaves
+instances sharing memory can. `snxw_call` on the paused instance is refused
+as for any budget pause, so the instance itself never sees it.
 
 ## 5. Linking instances (store model)
 

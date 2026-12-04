@@ -778,6 +778,149 @@ static void exec_start_trap(void)
     tclose(&t);
 }
 
+/*
+ * Bulk instructions are charged by length (design.md section 4): one
+ * budget unit per started 4096 bytes (memory) or 512 entries (table), at
+ * least one. xbulk runs `spec` through tsame (unlimited against budget 1,
+ * so a bulk instruction is paused and resumed between its pieces) and
+ * returns the number of snxw_run calls the budget-1 run needed.
+ */
+static uint64_t xbulk(const TModSpec *spec)
+{
+    TInst t;
+    uint64_t steps = 0;
+
+    memset(g_res, 0, sizeof g_res);
+    g_trap = -1;
+    (void)tsame(spec, 0, NULL, 0, g_res, &g_trap);
+    memset(&t.mod, 0, sizeof t.mod);
+    t.inst = NULL;
+    if (CHECK_EQ(topen(&t, spec, NULL, NULL), SNXW_OK))
+    {
+        (void)tcall(t.inst, 0, NULL, 0, 1, NULL, NULL, &steps);
+    }
+    tclose(&t);
+    return steps;
+}
+
+/* One function of type ()->(i32) over one memory page; `body` without its end. */
+static uint64_t xbulk_mem(TBytes body, TBytes datas, TBytes datacount)
+{
+    uint8_t code[160];
+    TFunc f;
+    TModSpec s = {0};
+
+    code[0] = 0x00; /* no locals */
+    memcpy(code + 1, body.b, body.n);
+    code[body.n + 1] = 0x0B;
+    f.type = 0;
+    f.body = (TBytes){code, body.n + 2};
+    s.types = TY_V_I;
+    s.funcs = &f;
+    s.func_count = 1;
+    s.memories = TB(0x01, 0x00, 0x01);
+    s.datas = datas;
+    s.datacount = datacount;
+    return xbulk(&s);
+}
+
+static void exec_bulk_budget(void)
+{
+    static uint8_t seg[5004];
+    uint64_t zero;
+    uint64_t full;
+    size_t i;
+
+    /* memory.fill of 0 bytes costs 1; of 65536 bytes 16; of 4097 bytes 2 */
+    zero = xbulk_mem(TB(0x41, 0x00, 0x41, 0x07, 0x41, 0x00, 0xFC, 0x0B, 0x00, 0x41, 0x00), NONE,
+                     NONE);
+    full = xbulk_mem(TB(0x41, 0x00, 0x41, 0x07, 0x41, 0x80, 0x80, 0x04, 0xFC, 0x0B, 0x00, 0x41,
+                        0xFF, 0xFF, 0x03, 0x2D, 0x00, 0x00),
+                     NONE, NONE);
+    CHECK_EQ(g_res[0], 7u);
+    CHECK_EQ(full - zero, 15u + 1u); /* 15 more units, and one instruction more */
+    full = xbulk_mem(TB(0x41, 0x00, 0x41, 0x07, 0x41, 0x81, 0x20, 0xFC, 0x0B, 0x00, 0x41, 0x00),
+                     NONE, NONE);
+    CHECK_EQ(full - zero, 1u);
+
+    /* memory.copy of 12288 overlapping bytes, destination above the source:
+     * three fills of 4096 (1, 2, 3), copy 0 -> 100, read 4195, 4196, 12387 */
+    full = xbulk_mem(TB(0x41, 0x00, 0x41, 0x01, 0x41, 0x80, 0x20, 0xFC, 0x0B, 0x00,
+                        0x41, 0x80, 0x20, 0x41, 0x02, 0x41, 0x80, 0x20, 0xFC, 0x0B, 0x00,
+                        0x41, 0x80, 0xC0, 0x00, 0x41, 0x03, 0x41, 0x80, 0x20, 0xFC, 0x0B, 0x00,
+                        0x41, 0xE4, 0x00, 0x41, 0x00, 0x41, 0x80, 0xE0, 0x00, 0xFC, 0x0A, 0x00, 0x00,
+                        0x41, 0xE3, 0x20, 0x2D, 0x00, 0x00,
+                        0x41, 0xE4, 0x20, 0x2D, 0x00, 0x00, 0x41, 0x10, 0x6C, 0x6A,
+                        0x41, 0xE3, 0xE0, 0x00, 0x2D, 0x00, 0x00, 0x41, 0x80, 0x02, 0x6C, 0x6A),
+                     NONE, NONE);
+    CHECK_EQ(g_trap, SNXW_TRAP_NONE);
+    CHECK_EQ(g_res[0], 801u);
+    /* the same with the destination below the source: copy 100 -> 0, read
+     * 3995, 3996, 12187 */
+    (void)xbulk_mem(TB(0x41, 0x00, 0x41, 0x01, 0x41, 0x80, 0x20, 0xFC, 0x0B, 0x00,
+                       0x41, 0x80, 0x20, 0x41, 0x02, 0x41, 0x80, 0x20, 0xFC, 0x0B, 0x00,
+                       0x41, 0x80, 0xC0, 0x00, 0x41, 0x03, 0x41, 0x80, 0x20, 0xFC, 0x0B, 0x00,
+                       0x41, 0x00, 0x41, 0xE4, 0x00, 0x41, 0x80, 0xE0, 0x00, 0xFC, 0x0A, 0x00, 0x00,
+                       0x41, 0x9B, 0x1F, 0x2D, 0x00, 0x00,
+                       0x41, 0x9C, 0x1F, 0x2D, 0x00, 0x00, 0x41, 0x10, 0x6C, 0x6A,
+                       0x41, 0x9B, 0xDF, 0x00, 0x2D, 0x00, 0x00, 0x41, 0x80, 0x02, 0x6C, 0x6A),
+                    NONE, NONE);
+    CHECK_EQ(g_res[0], 801u);
+
+    /* memory.init of a 5000-byte passive segment (byte i = i & 0xFF) costs 2;
+     * read 4999 */
+    seg[0] = 0x01; /* one segment */
+    seg[1] = 0x01; /* passive */
+    seg[2] = 0x88; /* length 5000 */
+    seg[3] = 0x27;
+    for (i = 0; i < 5000u; i++)
+    {
+        seg[4 + i] = (uint8_t)(i & 0xFFu);
+    }
+    zero = xbulk_mem(TB(0x41, 0x00, 0x41, 0x00, 0x41, 0x00, 0xFC, 0x08, 0x00, 0x00, 0x41, 0x00),
+                     (TBytes){seg, sizeof seg}, TB(0x01));
+    full = xbulk_mem(TB(0x41, 0x00, 0x41, 0x00, 0x41, 0x88, 0x27, 0xFC, 0x08, 0x00, 0x00, 0x41,
+                        0x87, 0x27, 0x2D, 0x00, 0x00),
+                     (TBytes){seg, sizeof seg}, TB(0x01));
+    CHECK_EQ(g_res[0], 4999u & 0xFFu);
+    CHECK_EQ(full - zero, 1u + 1u);
+}
+
+static void exec_bulk_budget_table(void)
+{
+    static const uint8_t code[] = {
+        0x00,                                                             /* no locals */
+        0x41, 0x00, 0xD2, 0x00, 0x41, 0xDC, 0x0B, 0xFC, 0x11, 0x00,       /* fill 0..1500 f0 */
+        0x41, 0x0A, 0x41, 0x00, 0x41, 0xDC, 0x0B, 0xFC, 0x0E, 0x00, 0x00, /* copy 0 -> 10 */
+        0x41, 0xE5, 0x0B, 0x25, 0x00, 0xD1,                               /* 1509 null? */
+        0x41, 0xE6, 0x0B, 0x25, 0x00, 0xD1, 0x41, 0x02, 0x6C, 0x6A,       /* 1510 null? */
+        0x41, 0x09, 0x25, 0x00, 0xD1, 0x41, 0x04, 0x6C, 0x6A,             /* 9 null? */
+        0x0B};
+    static const uint8_t code0[] = {
+        0x00,
+        0x41, 0x00, 0xD2, 0x00, 0x41, 0x00, 0xFC, 0x11, 0x00,
+        0x41, 0x0A, 0x41, 0x00, 0x41, 0x00, 0xFC, 0x0E, 0x00, 0x00,
+        0x41, 0x00, 0x0B};
+    TFunc f = {0, {code, sizeof code}};
+    TModSpec s = {0};
+    uint64_t full;
+    uint64_t zero;
+
+    s.types = TY_V_I;
+    s.funcs = &f;
+    s.func_count = 1;
+    s.tables = TB(0x01, 0x70, 0x00, 0xD0, 0x0F);  /* 2000 funcref */
+    s.elems = TB(0x01, 0x03, 0x00, 0x01, 0x00); /* declares f0 for ref.func */
+    full = xbulk(&s);
+    CHECK_EQ(g_trap, SNXW_TRAP_NONE);
+    CHECK_EQ(g_res[0], 2u);
+    f.body = (TBytes){code0, sizeof code0};
+    zero = xbulk(&s);
+    /* fill and copy of 1500 cost 3 each (2 more each); the reads differ by
+     * 14 instructions */
+    CHECK_EQ(full - zero, 2u + 2u + 14u);
+}
+
 const TestCase g_exec_tests[] = {
     {"exec_host_globals_and_tables", exec_host_globals_and_tables},
     {"exec_start_trap", exec_start_trap},
@@ -788,6 +931,8 @@ const TestCase g_exec_tests[] = {
     {"exec_conversions", exec_conversions},
     {"exec_memory", exec_memory},
     {"exec_bulk_memory", exec_bulk_memory},
+    {"exec_bulk_budget", exec_bulk_budget},
+    {"exec_bulk_budget_table", exec_bulk_budget_table},
     {"exec_tables", exec_tables},
     {"exec_control", exec_control},
     {"exec_multi_value", exec_multi_value},

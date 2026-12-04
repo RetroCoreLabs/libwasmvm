@@ -676,6 +676,7 @@ int snxw_call(SnxwInstance *inst, uint32_t func_index, const uint64_t *args, uin
     inst->label_top = 0;
     inst->result_count = 0;
     inst->trap = SNXW_TRAP_NONE;
+    inst->bulk.left = 0;
     (void)snxw_from_public(inst->values, args, ft->params, ft->param_count);
     inst->value_top = ft->param_count;
     inst->call_type = ft;
