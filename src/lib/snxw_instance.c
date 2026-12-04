@@ -6,7 +6,8 @@
  * Copyright (C) 2026 RetroCore Labs
  *
  * Order of work, as spec 4.5.4 "Instantiation" gives it:
- *   1. match every import against the host table (types must be equal);
+ *   1. match every import against the host table (types must be equal;
+ *      a table, memory or global of another instance is shared, not copied);
  *   2. allocate memory, tables and globals (4.5.3 allocation);
  *   3. evaluate global initialisers and element segment items;
  *   4. initialise active element segments, then drop them (and declarative ones);
@@ -52,19 +53,23 @@ void snxw_instance_free(SnxwInstance *inst)
     {
         return;
     }
-    for (i = 0; inst->tables != NULL && i < inst->table_count; i++)
+    for (i = 0; inst->own_tables != NULL && i < inst->table_count; i++)
     {
-        free(inst->tables[i].refs);
+        free(inst->own_tables[i].refs);
     }
     for (i = 0; inst->elems != NULL && i < inst->mod->elem_count; i++)
     {
         free(inst->elems[i].refs);
     }
     free(inst->tables);
+    free(inst->own_tables);
     free(inst->elems);
     free(inst->host_funcs);
-    free(inst->mem);
+    free(inst->own_funcs);
+    free(inst->funcs);
+    free(inst->own_memory.data);
     free(inst->globals);
+    free(inst->global_cells);
     free(inst->data_dropped);
     free(inst->values);
     free(inst->frames);
@@ -80,7 +85,7 @@ static bool name_is(const SnxwModule *m, SnxwSpan s, const char *name)
 }
 
 /* Find the host function for import `im` (spec 4.5.4 step: external types
- * must match, 4.5.3.1 "Import Subtyping": for functions, types are equal). */
+ * must match, 3.2.8 "Import Subtyping": for functions, types are equal). */
 static const SnxwHostFunc *find_host_func(const SnxwModule *m, const SnxwImport *im,
                                           const SnxwHostTable *host)
 {
@@ -127,39 +132,142 @@ static const SnxwHostGlobal *find_host_global(const SnxwModule *m, const SnxwImp
     return NULL;
 }
 
-/* Step 1: imports. Tables and memories cannot be imported yet. */
+/* Find an export of another instance offered under the import's names. */
+static const SnxwHostExport *find_export(const SnxwModule *m, const SnxwImport *im,
+                                         const SnxwHostTable *host)
+{
+    uint32_t i;
+
+    for (i = 0; host != NULL && i < host->export_count; i++)
+    {
+        const SnxwHostExport *e = &host->exports[i];
+
+        if (name_is(m, im->module_name, e->module) && name_is(m, im->field_name, e->field))
+        {
+            return (e->kind == im->kind && e->inst != NULL) ? e : NULL;
+        }
+    }
+    return NULL;
+}
+
+/* Spec 3.2.8 import subtyping of limits: {min n1, max m1?} matches {min n2, max m2?}
+ * when n1 >= n2 and, if m2 is present, m1 is present and m1 <= m2. The
+ * first limits are those of the instance now (its current size). */
+static bool limits_match(uint32_t n1, bool has_m1, uint32_t m1, const SnxwLimits *want)
+{
+    return n1 >= want->min && (!want->has_max || (has_m1 && m1 <= want->max));
+}
+
+/* Function type of function `index` of instance `inst`. */
+static const SnxwFuncType *func_type(const SnxwInstance *inst, uint32_t index)
+{
+    return &inst->mod->types[inst->meta->func_types[index]];
+}
+
+static bool same_functype(const SnxwFuncType *a, const SnxwFuncType *b)
+{
+    return a->param_count == b->param_count && a->result_count == b->result_count &&
+           (a->param_count == 0 || memcmp(a->params, b->params, a->param_count) == 0) &&
+           (a->result_count == 0 || memcmp(a->results, b->results, a->result_count) == 0);
+}
+
+/* Bind one import to an export of another instance (4.5.4 step 1, external
+ * types matched by 3.2.8). Counters say where the next import of each kind
+ * goes in the index spaces. */
+static int bind_export(SnxwInstance *inst, const SnxwImport *im, const SnxwHostExport *e,
+                       uint32_t *nf, uint32_t *nt, uint32_t *ng, SnxwError *err)
+{
+    SnxwInstance *src = e->inst;
+    const struct SnxwMeta *sm = src->meta;
+
+    switch (im->kind)
+    {
+    case SNXW_KIND_FUNC:
+        if (e->index >= sm->func_total ||
+            !same_functype(func_type(src, e->index), &inst->mod->types[im->func_type]))
+        {
+            return fail(err, SNXW_ERR_IMPORT);
+        }
+        inst->funcs[*nf] = src->funcs[e->index]; /* the same function instance */
+        inst->host_funcs[(*nf)++] = NULL;
+        return SNXW_OK;
+    case SNXW_KIND_TABLE:
+    {
+        const SnxwTableInst *t;
+
+        if (e->index >= src->table_count)
+        {
+            return fail(err, SNXW_ERR_IMPORT);
+        }
+        t = src->tables[e->index];
+        if (t->reftype != im->table.reftype ||
+            !limits_match(t->size, t->has_type_max, t->type_max, &im->table.limits))
+        {
+            return fail(err, SNXW_ERR_IMPORT);
+        }
+        inst->tables[(*nt)++] = src->tables[e->index];
+        return SNXW_OK;
+    }
+    case SNXW_KIND_MEMORY:
+        if (src->memory == NULL || e->index != 0 ||
+            !limits_match(src->memory->pages, src->memory->has_type_max,
+                          src->memory->type_max, &im->memory))
+        {
+            return fail(err, SNXW_ERR_IMPORT);
+        }
+        inst->memory = src->memory;
+        return SNXW_OK;
+    default: /* SNXW_KIND_GLOBAL */
+        if (e->index >= sm->global_total ||
+            sm->global_types[e->index].valtype != im->global.valtype ||
+            sm->global_types[e->index].is_mutable != im->global.is_mutable)
+        {
+            return fail(err, SNXW_ERR_IMPORT);
+        }
+        inst->globals[(*ng)++] = src->globals[e->index]; /* the same cell */
+        return SNXW_OK;
+    }
+}
+
+/* Step 1: imports, from the host table's functions and globals or from
+ * exports of other instances. */
 static int bind_imports(SnxwInstance *inst, const SnxwHostTable *host, SnxwError *err)
 {
     const SnxwModule *m = inst->mod;
     uint32_t nf = 0;
+    uint32_t nt = 0;
     uint32_t ng = 0;
     uint32_t i;
 
     for (i = 0; i < m->import_count; i++)
     {
         const SnxwImport *im = &m->imports[i];
+        const SnxwHostExport *e = find_export(m, im, host);
+        int rc;
 
-        if (im->kind == SNXW_KIND_FUNC)
+        if (im->kind == SNXW_KIND_FUNC && find_host_func(m, im, host) != NULL)
         {
             inst->host_funcs[nf] = find_host_func(m, im, host);
-            if (inst->host_funcs[nf++] == NULL)
-            {
-                return fail(err, SNXW_ERR_IMPORT);
-            }
+            inst->funcs[nf] = &inst->own_funcs[nf];
+            nf++;
+            continue;
         }
-        else if (im->kind == SNXW_KIND_GLOBAL)
+        if (im->kind == SNXW_KIND_GLOBAL && find_host_global(m, im, host) != NULL)
         {
-            const SnxwHostGlobal *g = find_host_global(m, im, host);
-
-            if (g == NULL)
-            {
-                return fail(err, SNXW_ERR_IMPORT);
-            }
-            inst->globals[ng++] = g->value;
+            /* a host global is copied into a cell of this instance */
+            inst->global_cells[ng] = find_host_global(m, im, host)->value;
+            inst->globals[ng] = &inst->global_cells[ng];
+            ng++;
+            continue;
         }
-        else
+        if (e == NULL)
         {
-            return fail(err, SNXW_ERR_UNSUPPORTED); /* PLAN.md: table/memory imports */
+            return fail(err, SNXW_ERR_IMPORT);
+        }
+        rc = bind_export(inst, im, e, &nf, &nt, &ng, err);
+        if (rc != SNXW_OK)
+        {
+            return rc;
         }
     }
     return SNXW_OK;
@@ -201,47 +309,52 @@ int snxw_eval_const(const SnxwInstance *inst, SnxwConstExpr e, uint64_t *out)
         break;
     case 0xD2:
         (void)snxw_leb_u32(&r, &x);
-        *out = (uint64_t)x + 1u;
+        *out = snxw_funcref_of(inst, x);
         break;
-    default: /* 0x23 global.get, validated to an earlier global */
+    default: /* 0x23 global.get, validated to an imported global */
         (void)snxw_leb_u32(&r, &x);
-        *out = inst->globals[x];
+        *out = *inst->globals[x];
         break;
     }
     return SNXW_OK;
 }
 
-/* Step 2: memory and tables, within the host limits. */
+/* Step 2: memory and tables defined here, within the host limits. */
 static int alloc_storage(SnxwInstance *inst, SnxwError *err)
 {
     const struct SnxwMeta *mt = inst->meta;
+    const SnxwModule *m = inst->mod;
+    uint32_t first = mt->table_total - m->table_count; /* imported tables come first */
     uint32_t i;
 
-    if (mt->memory_total == 1)
+    if (m->memory_count == 1)
     {
-        const SnxwLimits *l = &mt->memory;
+        const SnxwLimits *l = &m->memories[0];
+        SnxwMemory *mem = &inst->own_memory;
 
         if (l->min > inst->cfg.max_memory_pages)
         {
             return fail(err, SNXW_ERR_LIMIT);
         }
-        inst->has_mem = true;
-        inst->mem_pages = l->min;
-        inst->mem_size = (uint64_t)l->min * SNXW_PAGE_SIZE;
-        inst->mem_max = (l->has_max && l->max < inst->cfg.max_memory_pages)
-                            ? l->max
-                            : inst->cfg.max_memory_pages;
-        inst->mem = calloc((inst->mem_size == 0) ? 1u : (size_t)inst->mem_size, 1);
-        if (inst->mem == NULL)
+        mem->pages = l->min;
+        mem->size = (uint64_t)l->min * SNXW_PAGE_SIZE;
+        mem->max = (l->has_max && l->max < inst->cfg.max_memory_pages)
+                       ? l->max
+                       : inst->cfg.max_memory_pages;
+        mem->has_type_max = l->has_max;
+        mem->type_max = l->max;
+        mem->data = calloc((mem->size == 0) ? 1u : (size_t)mem->size, 1);
+        if (mem->data == NULL)
         {
             return fail(err, SNXW_ERR_NOMEM);
         }
+        inst->memory = mem;
     }
     inst->table_count = mt->table_total;
-    for (i = 0; i < mt->table_total; i++)
+    for (i = first; i < mt->table_total; i++)
     {
         const SnxwTableType *tt = &mt->table_types[i];
-        SnxwTableInst *t = &inst->tables[i];
+        SnxwTableInst *t = &inst->own_tables[i];
 
         if (tt->limits.min > inst->cfg.max_table_size)
         {
@@ -252,11 +365,14 @@ static int alloc_storage(SnxwInstance *inst, SnxwError *err)
         t->max = (tt->limits.has_max && tt->limits.max < inst->cfg.max_table_size)
                      ? tt->limits.max
                      : inst->cfg.max_table_size;
+        t->has_type_max = tt->limits.has_max;
+        t->type_max = tt->limits.max;
         t->refs = calloc((t->size == 0) ? 1u : t->size, sizeof(uint64_t));
         if (t->refs == NULL)
         {
             return fail(err, SNXW_ERR_NOMEM);
         }
+        inst->tables[i] = t;
     }
     return SNXW_OK;
 }
@@ -270,9 +386,10 @@ static int eval_items(SnxwInstance *inst, SnxwError *err)
 
     for (i = 0; i < m->global_count; i++)
     {
-        uint64_t *slot = &inst->globals[inst->meta->import_globals + i];
+        uint32_t g = inst->meta->import_globals + i;
 
-        (void)snxw_eval_const(inst, m->globals[i].init, slot);
+        inst->globals[g] = &inst->global_cells[g];
+        (void)snxw_eval_const(inst, m->globals[i].init, inst->globals[g]);
     }
     for (i = 0; i < m->elem_count; i++)
     {
@@ -300,7 +417,7 @@ static int eval_items(SnxwInstance *inst, SnxwError *err)
                 uint32_t f = 0;
 
                 (void)snxw_leb_u32(&r, &f);
-                e->refs[k] = (uint64_t)f + 1u;
+                e->refs[k] = snxw_funcref_of(inst, f);
             }
         }
     }
@@ -321,7 +438,7 @@ static int init_segments(SnxwInstance *inst, SnxwError *err)
 
         if (el->mode == 0)
         {
-            SnxwTableInst *t = &inst->tables[el->table];
+            SnxwTableInst *t = inst->tables[el->table];
 
             (void)snxw_eval_const(inst, el->offset, &off);
             off = (uint32_t)off;
@@ -349,13 +466,13 @@ static int init_segments(SnxwInstance *inst, SnxwError *err)
         }
         (void)snxw_eval_const(inst, d->offset, &off);
         off = (uint32_t)off;
-        if (off + d->bytes.length > inst->mem_size)
+        if (off + d->bytes.length > inst->memory->size)
         {
             return fail(err, SNXW_ERR_TRAP); /* memory.init traps (4.5.4) */
         }
         if (d->bytes.length != 0)
         {
-            memcpy(inst->mem + off, m->bytes + d->bytes.offset, d->bytes.length);
+            memcpy(inst->memory->data + off, m->bytes + d->bytes.offset, d->bytes.length);
         }
         inst->data_dropped[i] = true;
     }
@@ -367,15 +484,34 @@ static int alloc_arrays(SnxwInstance *inst, SnxwError *err)
     const struct SnxwMeta *mt = inst->meta;
     const SnxwModule *m = inst->mod;
 
+    uint32_t i;
+
     inst->host_funcs = calloc(mt->import_funcs + 1u, sizeof(SnxwHostFunc *));
-    inst->globals = calloc(mt->global_total + 1u, sizeof(uint64_t));
-    inst->tables = calloc(mt->table_total + 1u, sizeof(SnxwTableInst));
+    inst->own_funcs = calloc(mt->func_total + 1u, sizeof(SnxwFuncInst));
+    inst->funcs = calloc(mt->func_total + 1u, sizeof(SnxwFuncInst *));
+    inst->globals = calloc(mt->global_total + 1u, sizeof(uint64_t *));
+    inst->global_cells = calloc(mt->global_total + 1u, sizeof(uint64_t));
+    inst->tables = calloc(mt->table_total + 1u, sizeof(SnxwTableInst *));
+    inst->own_tables = calloc(mt->table_total + 1u, sizeof(SnxwTableInst));
     inst->elems = calloc(m->elem_count + 1u, sizeof(SnxwElemInst));
     inst->data_dropped = calloc(m->data_count + 1u, sizeof(bool));
     inst->values = calloc(inst->cfg.max_value_slots + 1u, sizeof(uint64_t));
     inst->frames = calloc(inst->cfg.max_frames + 1u, sizeof(SnxwFrame));
     inst->labels = calloc(inst->cfg.max_labels + 1u, sizeof(SnxwLabel));
-    if (inst->host_funcs == NULL || inst->globals == NULL || inst->tables == NULL ||
+    if (inst->own_funcs != NULL && inst->funcs != NULL)
+    {
+        /* every function index first names this instance's own record;
+         * imports of other instances' functions are re-pointed in step 1 */
+        for (i = 0; i < mt->func_total; i++)
+        {
+            inst->own_funcs[i].owner = inst;
+            inst->own_funcs[i].index = i;
+            inst->funcs[i] = &inst->own_funcs[i];
+        }
+    }
+    if (inst->host_funcs == NULL || inst->own_funcs == NULL || inst->funcs == NULL ||
+        inst->global_cells == NULL || inst->own_tables == NULL ||
+        inst->globals == NULL || inst->tables == NULL ||
         inst->elems == NULL || inst->data_dropped == NULL || inst->values == NULL ||
         inst->frames == NULL || inst->labels == NULL)
     {
@@ -428,6 +564,18 @@ int snxw_instance_new(const SnxwModule *module, const SnxwHostTable *host,
     {
         rc = snxw_call(inst, module->start_func, NULL, 0);
     }
+    if (rc == SNXW_ERR_TRAP)
+    {
+        /* a segment trapped: the writes of the segments before it stay in
+         * imported tables and memories and may name functions of this
+         * instance, which stay in the store (spec 4.5.4, steps of
+         * table.init / memory.init done before the trap). So the instance
+         * is handed back; it is not called, only kept and freed later. */
+        inst->state = SNXW_ST_TRAP;
+        inst->trap = SNXW_TRAP_NONE;
+        *out = inst;
+        return rc;
+    }
     if (rc != SNXW_OK)
     {
         snxw_instance_free(inst);
@@ -457,6 +605,29 @@ int64_t snxw_instance_find_func(const SnxwInstance *inst, const char *name)
     return -1;
 }
 
+int snxw_instance_find_export(const SnxwInstance *inst, const char *name, size_t len,
+                              uint8_t kind, uint32_t *index)
+{
+    uint32_t i;
+
+    if (inst == NULL || (name == NULL && len != 0) || index == NULL)
+    {
+        return SNXW_ERR_ARG;
+    }
+    for (i = 0; i < inst->mod->export_count; i++)
+    {
+        const SnxwExport *ex = &inst->mod->exports[i];
+
+        if (ex->kind == kind && ex->name.length == len &&
+            (len == 0 || memcmp(inst->mod->bytes + ex->name.offset, name, len) == 0))
+        {
+            *index = ex->index;
+            return SNXW_OK;
+        }
+    }
+    return SNXW_ERR_INDEX;
+}
+
 int snxw_call(SnxwInstance *inst, uint32_t func_index, const uint64_t *args, uint32_t arg_count)
 {
     const SnxwFuncType *ft;
@@ -465,7 +636,10 @@ int snxw_call(SnxwInstance *inst, uint32_t func_index, const uint64_t *args, uin
     {
         return SNXW_ERR_ARG;
     }
-    if (inst->state != SNXW_ST_IDLE && inst->state != SNXW_ST_DONE)
+    /* after a trap a new call is allowed: a trap ends the computation, the
+     * instance and its store stay (spec 4.4.8, 4.5.5 invocation) */
+    if (inst->state != SNXW_ST_IDLE && inst->state != SNXW_ST_DONE &&
+        inst->state != SNXW_ST_TRAP)
     {
         return SNXW_ERR_STATE;
     }
@@ -486,19 +660,21 @@ int snxw_call(SnxwInstance *inst, uint32_t func_index, const uint64_t *args, uin
     inst->frame_top = 0;
     inst->label_top = 0;
     inst->result_count = 0;
+    inst->trap = SNXW_TRAP_NONE;
     if (arg_count != 0)
     {
         memcpy(inst->values, args, (size_t)arg_count * sizeof(uint64_t));
     }
     inst->value_top = arg_count;
     inst->state = SNXW_ST_READY;
-    if (func_index < inst->meta->import_funcs)
+    if (func_index < inst->meta->import_funcs && inst->host_funcs[func_index] != NULL)
     {
         inst->pending_host = func_index; /* called from snxw_run */
         return SNXW_OK;
     }
-    /* a stack-limit trap on entry shows as SNXW_RUN_TRAP from snxw_run */
-    (void)snxw_enter(inst, func_index);
+    /* a stack-limit trap on entry shows as SNXW_RUN_TRAP from snxw_run; an
+     * import of another instance's function enters that function */
+    (void)snxw_enter(inst, inst, func_index);
     return SNXW_OK;
 }
 
@@ -559,7 +735,7 @@ int snxw_trap_code(const SnxwInstance *inst)
 
 uint8_t *snxw_instance_memory(SnxwInstance *inst, uint64_t *size)
 {
-    if (inst == NULL || !inst->has_mem)
+    if (inst == NULL || inst->memory == NULL)
     {
         if (size != NULL)
         {
@@ -569,9 +745,9 @@ uint8_t *snxw_instance_memory(SnxwInstance *inst, uint64_t *size)
     }
     if (size != NULL)
     {
-        *size = inst->mem_size;
+        *size = inst->memory->size;
     }
-    return inst->mem;
+    return inst->memory->data;
 }
 
 int snxw_global_get(const SnxwInstance *inst, uint32_t index, uint64_t *value)
@@ -580,7 +756,26 @@ int snxw_global_get(const SnxwInstance *inst, uint32_t index, uint64_t *value)
     {
         return SNXW_ERR_INDEX;
     }
-    *value = inst->globals[index];
+    *value = *inst->globals[index];
+    return SNXW_OK;
+}
+
+int snxw_funcref_info(uint64_t ref, SnxwInstance **owner, uint32_t *index)
+{
+    const SnxwFuncInst *f = (const SnxwFuncInst *)(uintptr_t)ref;
+
+    if (f == NULL)
+    {
+        return SNXW_ERR_ARG;
+    }
+    if (owner != NULL)
+    {
+        *owner = f->owner;
+    }
+    if (index != NULL)
+    {
+        *index = f->index;
+    }
     return SNXW_OK;
 }
 

@@ -344,8 +344,11 @@ int snxw_num_binary(uint32_t op, uint64_t a, uint64_t b, uint64_t *out)
  * _sat forms). `x` is exact in double for both f32 and f64 inputs. The
  * value is in range when its truncation fits: for signed N bits that is
  * -2^(N-1) - 1 < x < 2^(N-1); for unsigned, -1 < x < 2^N.
- * Returns SNXW_TRAP_NONE, or SNXW_TRAP_BAD_CONVERSION when `sat` is false
- * and x is NaN or out of range; with `sat` the result is clamped and NaN
+ * Returns SNXW_TRAP_NONE; when `sat` is false, SNXW_TRAP_BAD_CONVERSION for
+ * NaN and SNXW_TRAP_INT_OVERFLOW for a value out of range (both are traps
+ * in spec 4.3.3; the two codes follow the two trap texts of the spec test
+ * suite, "invalid conversion to integer" and "integer overflow"); with
+ * `sat` the result is clamped and NaN
  * gives 0 (spec trunc_sat).
  */
 static int trunc_to(double x, int bits, bool is_signed, bool sat, uint64_t *out)
@@ -373,7 +376,7 @@ static int trunc_to(double x, int bits, bool is_signed, bool sat, uint64_t *out)
     {
         if (!sat)
         {
-            return SNXW_TRAP_BAD_CONVERSION;
+            return SNXW_TRAP_INT_OVERFLOW;
         }
         if (x < 0)
         {

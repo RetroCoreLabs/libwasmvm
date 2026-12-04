@@ -48,7 +48,8 @@ typedef enum
     SNXW_ERR_BAD_ELEM = -17,       /* element segment flag/kind unknown (spec 5.5.12) */
     SNXW_ERR_BAD_DATA = -18,       /* data segment flag unknown (spec 5.5.14) */
     SNXW_ERR_FUNC_CODE_COUNT = -19, /* function and code section counts differ (5.5.16) */
-    SNXW_ERR_DATA_COUNT = -20,      /* data count section differs from data section */
+    SNXW_ERR_DATA_COUNT = -20,      /* data count section differs from data section,
+                                     * or is missing while the code uses a data index */
     SNXW_ERR_TOO_MANY_LOCALS = -21, /* total locals of one body above 2^32-1 (5.5.13) */
     SNXW_ERR_LIMIT = -22,           /* an engine limit was hit (see SNXW_MAX_*) */
     SNXW_ERR_BODY_END = -23,        /* function body does not end with 0x0B (5.4.9) */

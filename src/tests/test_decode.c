@@ -181,8 +181,12 @@ static void decode_global_bad_const_expr(void)
     /* the expression runs off the end of the section without 0x0B */
     static const uint8_t b2[] = {SNXW_TEST_HEADER, 0x06, 0x05, 0x01, 0x7F, 0x00, 0x41, 0x01};
 
+    /* 0xF3 is no instruction at all (spec 5.4): malformed, not "not constant" */
+    static const uint8_t b3[] = {SNXW_TEST_HEADER, 0x06, 0x05, 0x01, 0x7F, 0x00, 0xF3, 0x0B};
+
     CHECK_EQ(decode_result(b, sizeof b), SNXW_ERR_BAD_CONST_EXPR);
     CHECK_EQ(decode_result(b2, sizeof b2), SNXW_ERR_TRUNCATED);
+    CHECK_EQ(decode_result(b3, sizeof b3), SNXW_ERR_BAD_OPCODE);
 }
 
 static void decode_export_and_start(void)

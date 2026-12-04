@@ -21,7 +21,7 @@
 
 /* Spec 2.0 section 2.5.5 / 4.2.8: one page of linear memory. */
 #define SNXW_PAGE_SIZE 65536u
-/* Spec 2.0 section 3.2.4: memory limits are at most 2^16 pages. */
+/* Spec 2.0 section 3.2.5: memory limits are at most 2^16 pages. */
 #define SNXW_SPEC_MAX_PAGES 65536u
 
 /*
@@ -74,17 +74,20 @@ int snxw_validate_body(const SnxwModule *m, const struct SnxwMeta *mt, uint32_t 
 
 /* ---- Run-time state (design.md section 4) ---- */
 
-/* One call frame. */
+/* One call frame. The stacks belong to the instance that snxw_call was
+ * made on; a frame may run a function of another instance (an imported
+ * function, or one reached through a shared table). */
 typedef struct
 {
-    uint32_t func;        /* function index (a defined function) */
+    SnxwInstance *owner;  /* instance whose function this frame runs */
+    uint32_t func;        /* function index in owner (a defined function) */
     size_t pc;            /* next instruction, offset into the module buffer */
     uint32_t locals_base; /* value-stack index of local 0 */
     uint32_t label_base;  /* label-stack index of this frame's first label */
     uint32_t arity;       /* result count */
 } SnxwFrame;
 
-/* One open block (spec 4.2.12.1 labels). */
+/* One open block (spec 4.2.14 stack: labels). */
 typedef struct
 {
     size_t cont;     /* where a branch to this label continues */
@@ -93,17 +96,41 @@ typedef struct
     bool is_loop;    /* a branch keeps the label open (loop) */
 } SnxwLabel;
 
+/* A table instance (spec 4.2.7). Owned by the instance that defined it;
+ * importers point at it. */
 typedef struct
 {
     uint64_t *refs;
     uint32_t size;
     uint32_t max;  /* the lower of the type's max and the host limit */
     uint8_t reftype;
+    bool has_type_max; /* the type's own limits, for import subtyping (3.2.8) */
+    uint32_t type_max;
 } SnxwTableInst;
+
+/* A memory instance (spec 4.2.8). Owned like a table. */
+typedef struct
+{
+    uint8_t *data;
+    uint64_t size;  /* bytes */
+    uint32_t pages;
+    uint32_t max;   /* the lower of the type's max and the host limit */
+    bool has_type_max;
+    uint32_t type_max;
+} SnxwMemory;
+
+/* A function instance (spec 4.2.6): the instance that owns the code (or
+ * the host function binding) and the index there. A funcref value is a
+ * pointer to one of these. */
+typedef struct
+{
+    SnxwInstance *owner;
+    uint32_t index;
+} SnxwFuncInst;
 
 typedef struct
 {
-    uint64_t *refs; /* evaluated references (spec 4.2.11 element instances) */
+    uint64_t *refs; /* evaluated references (spec 4.2.10 element instances) */
     uint32_t count; /* 0 once dropped */
 } SnxwElemInst;
 
@@ -123,17 +150,21 @@ struct SnxwInstance
     const struct SnxwMeta *meta;
     SnxwConfig cfg;
 
-    const SnxwHostFunc **host_funcs; /* one per imported function */
+    const SnxwHostFunc **host_funcs; /* one per imported function; NULL when
+                                      * the import is another instance's */
+    SnxwFuncInst *own_funcs;          /* one record per function index */
+    const SnxwFuncInst **funcs;       /* what function index x is: own_funcs[x],
+                                      * or the exporter's record for an import */
 
-    uint8_t *mem;
-    uint64_t mem_size; /* bytes */
-    uint32_t mem_pages;
-    uint32_t mem_max;  /* the lower of the module's max and the host limit */
-    bool has_mem;
+    SnxwMemory *memory;    /* NULL when the module has no memory */
+    SnxwMemory own_memory; /* used when the memory is defined here */
 
-    SnxwTableInst *tables;
+    SnxwTableInst **tables;    /* table index -> instance (own or imported) */
+    SnxwTableInst *own_tables; /* tables defined here, or NULL slots */
     uint32_t table_count;
-    uint64_t *globals;
+    uint64_t **globals;        /* global index -> its value cell */
+    uint64_t *global_cells;    /* cells of the globals defined here (and copies
+                                * of host globals) */
     SnxwElemInst *elems;
     bool *data_dropped;
 
@@ -158,9 +189,16 @@ struct SnxwInstance
 int snxw_num_unary(uint32_t op, uint64_t a, uint64_t *out);
 int snxw_num_binary(uint32_t op, uint64_t a, uint64_t b, uint64_t *out);
 
-/* Enter function `func` with its arguments already on the value stack
- * (snxw_exec.c). Host functions run at once. Returns a SNXW_ST_* state. */
-int snxw_enter(SnxwInstance *inst, uint32_t func);
+/* Enter function `func` of instance `owner` with its arguments already on
+ * the value stack of `inst` (snxw_exec.c). Host functions run at once.
+ * Returns a SNXW_ST_* state (of `inst`). */
+int snxw_enter(SnxwInstance *inst, SnxwInstance *owner, uint32_t func);
+
+/* The funcref value of function `x` of `inst` (spec 4.4.2 ref.func). */
+static inline uint64_t snxw_funcref_of(const SnxwInstance *inst, uint32_t x)
+{
+    return (uint64_t)(uintptr_t)inst->funcs[x];
+}
 
 /* Evaluate a constant expression of the module (snxw_instance.c). */
 int snxw_eval_const(const SnxwInstance *inst, SnxwConstExpr e, uint64_t *out);

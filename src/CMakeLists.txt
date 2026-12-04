@@ -62,7 +62,8 @@ add_executable(snxw_unit_tests
     tests/test_fuzz.c
     tests/test_build.c
     tests/test_validate.c
-    tests/test_exec.c)
+    tests/test_exec.c
+    tests/test_link.c)
 target_link_libraries(snxw_unit_tests PRIVATE snxwasm)
 target_compile_options(snxw_unit_tests PRIVATE ${SNXW_WARNINGS})
 
@@ -71,3 +72,21 @@ add_test(NAME decode COMMAND snxw_unit_tests decode_)
 add_test(NAME fuzz COMMAND snxw_unit_tests fuzz_)
 add_test(NAME validate COMMAND snxw_unit_tests validate_)
 add_test(NAME exec COMMAND snxw_unit_tests exec_)
+add_test(NAME link COMMAND snxw_unit_tests link_)
+
+# Spec test suite runner (src/tools/snxw_wast.c): not part of the library.
+add_executable(snxw_wast tools/snxw_wast.c tools/snxw_json.c)
+target_link_libraries(snxw_wast PRIVATE snxwasm)
+target_compile_options(snxw_wast PRIVATE ${SNXW_WARNINGS})
+
+# The official spec test suite (submodule external/testsuite), converted by
+# the wast2json tool of wabt (a build-machine tool, not part of this
+# repository) and run by snxw_wast. Without wast2json the test reports
+# NOT RUN and fails.
+find_program(SNXW_WAST2JSON wast2json)
+add_test(NAME spec
+         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/run-spec.sh
+                 ${SNXW_WAST2JSON}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/external/testsuite
+                 $<TARGET_FILE:snxw_wast>
+                 ${CMAKE_CURRENT_BINARY_DIR}/spec)

@@ -204,15 +204,15 @@ static void exec_float_numeric(void)
 static void exec_conversions(void)
 {
     TRAPS(un(F32, I32, 0xA8, 0x7FC00000u), SNXW_TRAP_BAD_CONVERSION);    /* NaN */
-    TRAPS(un(F64, I32, 0xAA, tf64(2147483648.0)), SNXW_TRAP_BAD_CONVERSION);
+    TRAPS(un(F64, I32, 0xAA, tf64(2147483648.0)), SNXW_TRAP_INT_OVERFLOW);
     OK_EQ(un(F64, I32, 0xAA, tf64(-2147483648.9)), 0x80000000u);
-    TRAPS(un(F64, I32, 0xAA, tf64(-2147483649.0)), SNXW_TRAP_BAD_CONVERSION);
+    TRAPS(un(F64, I32, 0xAA, tf64(-2147483649.0)), SNXW_TRAP_INT_OVERFLOW);
     OK_EQ(un(F64, I32, 0xAB, tf64(-0.9)), 0);                           /* u: -0.9 -> 0 */
-    TRAPS(un(F64, I32, 0xAB, tf64(-1.0)), SNXW_TRAP_BAD_CONVERSION);
+    TRAPS(un(F64, I32, 0xAB, tf64(-1.0)), SNXW_TRAP_INT_OVERFLOW);
     OK_EQ(un(F64, I32, 0xAB, tf64(4294967295.9)), 0xFFFFFFFFu);
-    TRAPS(un(F64, I64, 0xB1, tf64(18446744073709551616.0)), SNXW_TRAP_BAD_CONVERSION);
+    TRAPS(un(F64, I64, 0xB1, tf64(18446744073709551616.0)), SNXW_TRAP_INT_OVERFLOW);
     OK_EQ(un(F64, I64, 0xB0, tf64(-9223372036854775808.0)), 0x8000000000000000u);
-    TRAPS(un(F32, I64, 0xAE, tf32(9223372036854775808.0f)), SNXW_TRAP_BAD_CONVERSION);
+    TRAPS(un(F32, I64, 0xAE, tf32(9223372036854775808.0f)), SNXW_TRAP_INT_OVERFLOW);
     OK_EQ(fc(F32, I32, 0x00, 0x7FC00000u), 0);                         /* sat NaN -> 0 */
     OK_EQ(fc(F64, I32, 0x02, tf64(1e10)), 0x7FFFFFFFu);
     OK_EQ(fc(F64, I32, 0x02, tf64(-1e10)), 0x80000000u);
@@ -521,8 +521,10 @@ static void exec_calls_and_stack(void)
         CHECK_EQ(snxw_trap_code(t.inst), SNXW_TRAP_STACK_EXHAUSTED);
         /* snxw_call makes frame 1; runs 1-9 make frames 2-10; run 10 traps */
         CHECK_EQ(steps, 10u);
-        /* a dead instance refuses new calls */
-        CHECK_EQ(snxw_call(t.inst, 0, NULL, 0), SNXW_ERR_STATE);
+        /* after a trap the instance takes a new call (spec 4.4.8: the trap
+         * ends the computation, not the instance), with empty stacks */
+        CHECK_EQ(tcall(t.inst, 0, NULL, 0, 1, NULL, NULL, &steps), TRAP);
+        CHECK_EQ(steps, 10u);
     }
     tclose(&t);
 }
@@ -590,7 +592,7 @@ static void exec_host_calls(void)
     SnxwHostFunc hf[3] = {{"env", "add", ii, 2, i, 1, host_add, &count},
                           {"env", "wait", i, 1, i, 1, host_park, &parked_arg},
                           {"env", "boom", NULL, 0, NULL, 0, host_trap, NULL}};
-    SnxwHostTable host = {hf, 3, NULL, 0};
+    SnxwHostTable host = {hf, 3, NULL, 0, NULL, 0};
     /* imports: env.add (type 0), env.wait (type 1); f2: add(2,3) + wait(7) */
     TFunc f = {2, TB(0x00, 0x41, 0x02, 0x41, 0x03, 0x10, 0x00, 0x41, 0x07, 0x10, 0x01, 0x6A,
                      0x0B)};
@@ -703,7 +705,7 @@ static void exec_host_globals_and_tables(void)
     int count = 0;
     SnxwHostFunc hf[1] = {{"env", "add", ii, 2, i, 1, host_add, &count}};
     SnxwHostGlobal hg[1] = {{"env", "base", I32, false, 40}};
-    SnxwHostTable host = {hf, 1, hg, 1};
+    SnxwHostTable host = {hf, 1, hg, 1, NULL, 0};
     /* import env.add (func 0) and env.base (global 0, const i32);
      * global 1 = global.get 0; table holds func 0 (the host function);
      * f1: call_indirect add(global 1, 2) through table slot 0 */
@@ -766,7 +768,12 @@ static void exec_start_trap(void)
         CHECK_EQ(snxw_run(t.inst, 0), SNXW_RUN_BUDGET); /* budget 0 runs nothing */
         CHECK_EQ(snxw_run(t.inst, 10), TRAP);
         CHECK_EQ(snxw_trap_code(t.inst), SNXW_TRAP_UNREACHABLE);
-        CHECK_EQ(snxw_run(t.inst, 10), TRAP); /* stays dead */
+        CHECK_EQ(snxw_run(t.inst, 10), TRAP); /* the trapped call does not go on */
+        /* spec 4.4.8 / 4.5.5: a trap ends the computation, not the instance;
+         * its store stays and a new call may be made */
+        CHECK_EQ(snxw_call(t.inst, 0, NULL, 0), SNXW_OK);
+        CHECK_EQ(snxw_run(t.inst, 10), TRAP);
+        CHECK_EQ(snxw_trap_code(t.inst), SNXW_TRAP_UNREACHABLE);
     }
     tclose(&t);
 }

@@ -66,6 +66,18 @@ static void validate_operand_types(void)
     CHECK_EQ(v1(TB(TY_V_I), TB(0x00, 0x43, 0, 0, 0, 0, 0x0B)), SNXW_ERR_TYPE);
 }
 
+static void validate_unreachable_select(void)
+{
+    /* unreachable, select: select on two Unknown operands still pushes one
+     * (Unknown) value (appendix algorithm, select), so a () -> () body has
+     * a value left over at end (spec suite unreached-invalid.wast) */
+    CHECK_EQ(v1(TB(TY_V_V), TB(0x00, 0x00, 0x1B, 0x0B)), SNXW_ERR_TYPE);
+    /* the same value satisfies a () -> (i32) body */
+    CHECK_EQ(v1(TB(TY_V_I), TB(0x00, 0x00, 0x1B, 0x0B)), SNXW_OK);
+    /* unreachable, i32.const 0, select: still one value left */
+    CHECK_EQ(v1(TB(TY_V_V), TB(0x00, 0x00, 0x41, 0x00, 0x1B, 0x0B)), SNXW_ERR_TYPE);
+}
+
 static void validate_blocks(void)
 {
     /* block (result i32) i32.const 1 end */
@@ -94,6 +106,9 @@ static void validate_blocks(void)
     CHECK_EQ(v1(TB(TY_V_I),
                 TB(0x00, 0x41, 0x01, 0x04, 0x7F, 0x41, 0x02, 0x05, 0x41, 0x03, 0x0B, 0x0B)),
              SNXW_OK);
+    /* the body bytes end while a block is still open: the expr production
+     * (spec 5.4.9) has no final 0x0B, the module is malformed */
+    CHECK_EQ(v1(TB(TY_V_V), TB(0x00, 0x02, 0x40, 0x0B)), SNXW_ERR_BODY_END);
     /* else outside an if */
     CHECK_EQ(v1(TB(TY_V_V), TB(0x00, 0x02, 0x40, 0x05, 0x0B, 0x0B)), SNXW_ERR_INVALID);
     /* loop label takes the loop parameters (none): br 0 with nothing */
@@ -156,6 +171,18 @@ static void validate_locals_globals(void)
         /* global.get in an initialiser may only name an imported global */
         s.globals = TB(0x02, 0x7F, 0x01, 0x41, 0x00, 0x0B, 0x7F, 0x00, 0x23, 0x00, 0x0B);
         CHECK_EQ(tvalidate(&s), SNXW_ERR_INDEX);
+        /* the offset of a data segment sees only imported globals too
+         * (spec 3.4.10: data and elem are validated under C') */
+        s.globals = TB(0x01, 0x7F, 0x00, 0x41, 0x00, 0x0B);
+        s.memories = TB(0x01, 0x00, 0x01);
+        s.datas = TB(0x01, 0x00, 0x23, 0x00, 0x0B, 0x01, 'a');
+        CHECK_EQ(tvalidate(&s), SNXW_ERR_INDEX);
+        /* the same for an element segment offset */
+        s.datas = (TBytes){0};
+        s.memories = (TBytes){0};
+        s.tables = TB(0x01, 0x70, 0x00, 0x01);
+        s.elems = TB(0x01, 0x00, 0x23, 0x00, 0x0B, 0x01, 0x00);
+        CHECK_EQ(tvalidate(&s), SNXW_ERR_INDEX);
     }
 }
 
@@ -170,8 +197,9 @@ static void validate_memory(void)
     /* memory.size and memory.grow */
     CHECK_EQ(v1mem(TB(TY_V_I), TB(0x00, 0x41, 0x01, 0x40, 0x00, 0x1A, 0x3F, 0x00, 0x0B)),
              SNXW_OK);
-    /* data.drop without a data count section (3.4.10) */
-    CHECK_EQ(v1mem(TB(TY_V_V), TB(0x00, 0xFC, 0x09, 0x00, 0x0B)), SNXW_ERR_INVALID);
+    /* data.drop without a data count section: spec 5.5.16 makes the module
+     * malformed (the binary format rule), so a decode code */
+    CHECK_EQ(v1mem(TB(TY_V_V), TB(0x00, 0xFC, 0x09, 0x00, 0x0B)), SNXW_ERR_DATA_COUNT);
     /* memory above 65536 pages */
     {
         TModSpec s = {0};
@@ -227,13 +255,13 @@ static void validate_module_rules(void)
     TFunc f = {1, TB(0x00, 0x0B)};
     TModSpec s = {0};
 
-    /* start function must be () -> () (3.4.11) */
+    /* start function must be () -> () (3.4.7) */
     s.types = TB(0x02, 0x60, 0x00, 0x00, 0x60, 0x01, 0x7F, 0x00);
     s.funcs = &f;
     s.func_count = 1;
     s.start = TB(0x00);
     CHECK_EQ(tvalidate(&s), SNXW_ERR_TYPE);
-    /* export names must differ (3.4.12) */
+    /* export names must differ (3.4.10) */
     s.start = (TBytes){0};
     s.exports = TB(0x02, 0x01, 'a', 0x00, 0x00, 0x01, 'a', 0x00, 0x00);
     CHECK_EQ(tvalidate(&s), SNXW_ERR_INVALID);
@@ -252,10 +280,11 @@ static void validate_module_rules(void)
     CHECK_EQ(tvalidate(&s), SNXW_ERR_UNSUPPORTED);
     /* an end inside the body before the last byte (bytes after the function end) */
     f.body = TB(0x00, 0x0B, 0x01, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_ERR_INVALID);
+    CHECK_EQ(tvalidate(&s), SNXW_ERR_BODY_END);
 }
 
 const TestCase g_validate_tests[] = {
+    {"validate_unreachable_select", validate_unreachable_select},
     {"validate_simple_ok", validate_simple_ok},
     {"validate_operand_types", validate_operand_types},
     {"validate_blocks", validate_blocks},

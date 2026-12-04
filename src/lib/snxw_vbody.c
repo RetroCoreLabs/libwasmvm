@@ -171,8 +171,8 @@ static int push_n(V *v, const uint8_t *types, uint32_t n)
  * stack. This is the appendix step push_vals(pop_vals(types)) of br_table:
  * popping and pushing back the same values leaves the stack as it was; a
  * value below the block's height counts as Unknown when the block is
- * unreachable. The stack never holds Unknown itself (pop() turns it into
- * the expected type), so a direct comparison is exact.
+ * unreachable. The stack holds Unknown only where select on two Unknown
+ * operands pushed it; such a value matches any type.
  */
 static int peek_n(V *v, const uint8_t *types, uint32_t n)
 {
@@ -191,7 +191,7 @@ static int peek_n(V *v, const uint8_t *types, uint32_t n)
             }
             continue;
         }
-        if (v->vals[v->nvals - 1u - k] != want)
+        if (v->vals[v->nvals - 1u - k] != want && v->vals[v->nvals - 1u - k] != T_UNKNOWN)
         {
             return vfail(v, SNXW_ERR_TYPE);
         }
@@ -258,7 +258,7 @@ static int pop_ctrl(V *v, VCtrl *out)
     return SNXW_OK;
 }
 
-/* Read a block type (spec 5.4.1, 3.2.8): 0x40, a value type, or s33 index. */
+/* Read a block type (spec 5.4.1, 3.2.2): 0x40, a value type, or s33 index. */
 static int read_blocktype(V *v, VCtrl *bt)
 {
     int64_t idx = 0;
@@ -590,8 +590,10 @@ static int v_parametric(V *v, uint8_t op)
     {
         return vfail(v, SNXW_ERR_TYPE);
     }
+    /* appendix algorithm: push t1 when known, else t2 - which may be
+     * Unknown, and an Unknown value is still a value on the stack */
     t1 = (t1 == T_UNKNOWN) ? t2 : t1;
-    return (t1 == T_UNKNOWN) ? SNXW_OK : push(v, t1);
+    return push(v, t1);
 }
 
 /* local.get/set/tee, global.get/set (spec 3.3.5). */
@@ -758,10 +760,11 @@ static int v_bulk_memory(V *v, uint32_t sub)
         {
             return SNXW_ERR_TRUNCATED;
         }
-        /* the data count section is required (spec 3.4.10, 5.5.16) */
+        /* without a data count section a data index in the code makes the
+         * module malformed (spec 5.5.16, binary format) */
         if (!v->m->has_data_count)
         {
-            return vfail(v, SNXW_ERR_INVALID);
+            return vfail(v, SNXW_ERR_DATA_COUNT);
         }
         if (x >= v->m->data_count_value)
         {
@@ -1075,8 +1078,9 @@ static int run_body(V *v, const SnxwCode *code)
         rc = v_instr(v, op);
         if (rc == 1)
         {
-            /* the function's own end must be the last byte (spec 5.4.9) */
-            return (v->r.pos == v->r.end) ? SNXW_OK : vfail(v, SNXW_ERR_INVALID);
+            /* the function's own end must be the last byte (spec 5.4.9,
+             * 5.5.13); bytes after it make the module malformed */
+            return (v->r.pos == v->r.end) ? SNXW_OK : vfail(v, SNXW_ERR_BODY_END);
         }
         if (rc != SNXW_OK)
         {
@@ -1084,7 +1088,8 @@ static int run_body(V *v, const SnxwCode *code)
         }
         if (v->r.pos >= v->r.end)
         {
-            return vfail(v, SNXW_ERR_INVALID); /* body ended with blocks open */
+            /* body ended with blocks open: no final 0x0B (5.4.9), malformed */
+            return vfail(v, SNXW_ERR_BODY_END);
         }
     }
 }

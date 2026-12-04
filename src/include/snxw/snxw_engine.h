@@ -20,7 +20,10 @@
  *   i64  - the 64 bits
  *   f32  - the IEEE 754 bit pattern in the low 32 bits, zero-extended
  *   f64  - the IEEE 754 bit pattern
- *   funcref   - 0 is null, otherwise (function index in this instance) + 1
+ *   funcref   - 0 is null, otherwise a handle of the function instance
+ *               (spec 4.2.3 function address); snxw_funcref_info reads it.
+ *               A handle stays valid while the instance that owns the
+ *               function exists.
  *   externref - 0 is null, otherwise any value the host chooses
  * SIMD (v128) is not supported yet: a module that uses it is refused with
  * SNXW_ERR_UNSUPPORTED by the validator.
@@ -50,7 +53,8 @@ typedef enum
     SNXW_RUN_DONE = 0,   /* the call finished; results are ready */
     SNXW_RUN_BUDGET = 1, /* the budget ran out; call snxw_run again to go on */
     SNXW_RUN_PARKED = 2, /* a host function asked to park; see snxw_host_resume */
-    SNXW_RUN_TRAP = 3,   /* the instance trapped and is dead; see snxw_trap_code */
+    SNXW_RUN_TRAP = 3,   /* the call trapped; see snxw_trap_code. The instance
+                          * keeps its store and takes new calls (spec 4.4.8) */
     SNXW_RUN_IDLE = 4    /* nothing to run (no call prepared) */
 } SnxwRunStatus;
 
@@ -60,8 +64,9 @@ typedef enum
     SNXW_TRAP_NONE = 0,
     SNXW_TRAP_UNREACHABLE = 1,     /* unreachable executed (4.4.8) */
     SNXW_TRAP_DIV_ZERO = 2,        /* integer divide or remainder by zero (4.3.2) */
-    SNXW_TRAP_INT_OVERFLOW = 3,    /* signed divide of the minimum by -1 (4.3.2) */
-    SNXW_TRAP_BAD_CONVERSION = 4,  /* trunc of NaN or of a value out of range (4.3.3) */
+    SNXW_TRAP_INT_OVERFLOW = 3,    /* signed divide of the minimum by -1 (4.3.2), or
+                                    * trunc of a value out of range (4.3.3) */
+    SNXW_TRAP_BAD_CONVERSION = 4,  /* trunc of NaN (4.3.3) */
     SNXW_TRAP_MEMORY_OOB = 5,      /* memory access out of bounds (4.4.7) */
     SNXW_TRAP_TABLE_OOB = 6,       /* table access out of bounds (4.4.6) */
     SNXW_TRAP_NULL_ELEMENT = 7,    /* call_indirect reached a null entry (4.4.8) */
@@ -91,7 +96,7 @@ typedef int (*SnxwHostFn)(void *user, SnxwInstance *inst, const uint64_t *args,
 /*
  * One host function offered for imports. The pair (module, field) is
  * compared with the import's names byte for byte; the type must be equal to
- * the import's function type (spec 4.5.4 import matching, 4.5.3.1).
+ * the import's function type (spec 4.5.4 instantiation, 3.2.8 import subtyping).
  * Types are value-type codes (SNXW_I32 ...).
  */
 typedef struct
@@ -116,13 +121,34 @@ typedef struct
     uint64_t value; /* initial value as a slot */
 } SnxwHostGlobal;
 
-/* The generic host door: every import is looked up here. */
+/*
+ * One export of another instance offered for import (spec 4.5.4: the
+ * external values given to instantiation may come from any module
+ * instance). `kind` is SNXW_KIND_*, `index` is in that instance's index
+ * space of the kind. The import then IS that function, table, memory or
+ * global: changes through one instance are seen through the other.
+ * The instance `inst` must stay alive while any instance that imported
+ * from it exists (the engine does not count references).
+ */
+typedef struct
+{
+    const char *module;
+    const char *field;
+    SnxwInstance *inst;
+    uint8_t kind;
+    uint32_t index;
+} SnxwHostExport;
+
+/* The generic host door: every import is looked up here, first in funcs or
+ * globals, then in exports. */
 typedef struct
 {
     const SnxwHostFunc *funcs;
     uint32_t func_count;
     const SnxwHostGlobal *globals;
     uint32_t global_count;
+    const SnxwHostExport *exports;
+    uint32_t export_count;
 } SnxwHostTable;
 
 /* Per-instance limits chosen by the host (design.md section 3). */
@@ -149,6 +175,11 @@ void snxw_config_default(SnxwConfig *cfg);
  * while the instance exists.
  * Returns SNXW_OK and *out, or a negative SnxwResult (SNXW_ERR_TRAP when a
  * segment is out of bounds; `err->offset` is then 0).
+ * With SNXW_ERR_TRAP, *out is STILL set: segments before the one that
+ * trapped have been written, into imported tables and memories too, and
+ * may name functions of this instance (spec 4.5.4). Keep the instance as
+ * long as any instance it shares a table or memory with exists, then free
+ * it. With any other error *out is NULL.
  */
 int snxw_instance_new(const SnxwModule *module, const SnxwHostTable *host,
                       const SnxwConfig *cfg, SnxwInstance **out, SnxwError *err);
@@ -160,9 +191,18 @@ void snxw_instance_free(SnxwInstance *inst);
 int64_t snxw_instance_find_func(const SnxwInstance *inst, const char *name);
 
 /*
+ * Find an export of kind `kind` (SNXW_KIND_*) whose name is the `len` bytes
+ * at `name` (spec 4.2.12 export instances; names may hold any UTF-8, so the
+ * length is given). Returns SNXW_OK and its index in *index, or
+ * SNXW_ERR_INDEX when there is no such export.
+ */
+int snxw_instance_find_export(const SnxwInstance *inst, const char *name, size_t len,
+                              uint8_t kind, uint32_t *index);
+
+/*
  * Prepare a call of function `func_index` with `arg_count` argument slots.
- * The instance must be idle or finished (not parked, not in a budget pause,
- * not trapped). Returns SNXW_OK, or SNXW_ERR_INDEX / SNXW_ERR_TYPE (wrong
+ * The instance must be idle, finished or trapped (not parked, not in a
+ * budget pause). Returns SNXW_OK, or SNXW_ERR_INDEX / SNXW_ERR_TYPE (wrong
  * argument count) / SNXW_ERR_STATE.
  */
 int snxw_call(SnxwInstance *inst, uint32_t func_index, const uint64_t *args, uint32_t arg_count);
@@ -187,12 +227,17 @@ const uint64_t *snxw_results(const SnxwInstance *inst, uint32_t *count);
 int snxw_trap_code(const SnxwInstance *inst);
 
 /* Linear memory of the instance (for host functions). NULL and size 0 when
- * the module has no memory. The pointer changes when memory grows. */
+ * the module has no memory. The pointer changes when memory grows; an
+ * imported memory is the exporter's memory. */
 uint8_t *snxw_instance_memory(SnxwInstance *inst, uint64_t *size);
 
 /* Read or write global `index` (imports first) as a slot. Returns SNXW_OK
  * or SNXW_ERR_INDEX. */
 int snxw_global_get(const SnxwInstance *inst, uint32_t index, uint64_t *value);
+
+/* Read a funcref handle: the instance that owns the function and the
+ * function's index there. Returns SNXW_OK, or SNXW_ERR_ARG for null. */
+int snxw_funcref_info(uint64_t ref, SnxwInstance **owner, uint32_t *index);
 
 /* Short English text for a trap code. Never NULL. */
 const char *snxw_trap_text(int trap);

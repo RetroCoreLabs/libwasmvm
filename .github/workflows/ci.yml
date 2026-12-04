@@ -8,8 +8,20 @@ jobs:
         working-directory: src
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      # wast2json of wabt converts the spec suite (.wast) to JSON + .wasm;
+      # an official release binary, checked against its published sha256
+      - name: wabt
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSLO https://github.com/WebAssembly/wabt/releases/download/1.0.42/wabt-1.0.42-linux-x64.tar.gz
+          echo "84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131  wabt-1.0.42-linux-x64.tar.gz" | sha256sum -c
+          tar xzf wabt-1.0.42-linux-x64.tar.gz
       - name: Configure
-        run: cmake -S . -B ../build -DSNXW_WERROR=ON -DSNXW_SANITIZE=ON
+        run: >
+          cmake -S . -B ../build -DSNXW_WERROR=ON -DSNXW_SANITIZE=ON
+          -DSNXW_WAST2JSON=${{ runner.temp }}/wabt-1.0.42/bin/wast2json
       - name: Build
         run: cmake --build ../build -j4
       - name: Test

@@ -207,6 +207,17 @@ int snxw_read_limits(SnxwReader *r, SnxwLimits *out)
     return rc;
 }
 
+/*
+ * Is `op` the first byte of some instruction of release 2.0 (spec 5.4,
+ * appendix "Index of Instructions")? 0xFC and 0xFD are prefixes.
+ */
+static bool is_known_opcode(uint8_t op)
+{
+    return op <= 0x05u || (op >= 0x0Bu && op <= 0x11u) || (op >= 0x1Au && op <= 0x1Cu) ||
+           (op >= 0x20u && op <= 0x26u) || (op >= 0x28u && op <= 0xC4u) ||
+           (op >= 0xD0u && op <= 0xD2u) || op == 0xFCu || op == 0xFDu;
+}
+
 /* Read the immediate of one constant-expression opcode `op`. */
 static int const_expr_operand(SnxwReader *r, uint8_t op, size_t at)
 {
@@ -246,7 +257,10 @@ static int const_expr_operand(SnxwReader *r, uint8_t op, size_t at)
         return snxw_leb_skip(r, 16);
     }
     default:
-        return snxw_fail_at(r, at, SNXW_ERR_BAD_CONST_EXPR);
+        /* a byte that is no instruction makes the module malformed (5.4);
+         * a real instruction that is not constant breaks rule 3.3.10 */
+        return snxw_fail_at(r, at,
+                            is_known_opcode(op) ? SNXW_ERR_BAD_CONST_EXPR : SNXW_ERR_BAD_OPCODE);
     }
 }
 

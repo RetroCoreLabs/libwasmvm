@@ -92,7 +92,7 @@ static int build_spaces(const SnxwModule *m, struct SnxwMeta *mt, SnxwError *err
 
         if (im->kind == SNXW_KIND_FUNC)
         {
-            if (im->func_type >= m->type_count) /* spec 3.2.7 import descriptions */
+            if (im->func_type >= m->type_count) /* spec 3.4.9 imports */
             {
                 return fail(err, SNXW_ERR_INDEX, im->field_name.offset);
             }
@@ -134,7 +134,7 @@ static int build_spaces(const SnxwModule *m, struct SnxwMeta *mt, SnxwError *err
     return SNXW_OK;
 }
 
-/* Spec 3.2.1 limits and 3.2.4 memory types; 2.0 allows one memory (3.4). */
+/* Spec 3.2.1 limits and 3.2.5 memory types; 2.0 allows one memory (3.4). */
 static int check_limits(const struct SnxwMeta *mt, const SnxwModule *m, SnxwError *err)
 {
     uint32_t i;
@@ -337,7 +337,8 @@ static int collect_refs(const SnxwModule *m, const struct SnxwMeta *mt, bool *re
     return SNXW_OK;
 }
 
-/* Spec 3.4.4 globals, 3.4.6 element segments, 3.4.7 data segments. */
+/* Spec 3.4.4 globals, 3.4.5 element segments, 3.4.6 data segments; all are
+ * validated under C' of spec 3.4.10, which holds only the imported globals. */
 static int check_segments(const SnxwModule *m, const struct SnxwMeta *mt, SnxwError *err)
 {
     uint32_t i;
@@ -346,7 +347,7 @@ static int check_segments(const SnxwModule *m, const struct SnxwMeta *mt, SnxwEr
 
     for (i = 0; i < m->global_count; i++)
     {
-        /* initialisers see only the imported globals (spec 3.4.12, C') */
+        /* initialisers see only the imported globals (spec 3.4.10, C') */
         rc = check_const(m, mt, m->globals[i].init, m->globals[i].type.valtype,
                          mt->import_globals, NULL, err);
         if (rc != SNXW_OK)
@@ -369,7 +370,7 @@ static int check_segments(const SnxwModule *m, const struct SnxwMeta *mt, SnxwEr
             {
                 return fail(err, SNXW_ERR_TYPE, el->offset.offset);
             }
-            rc = check_const(m, mt, el->offset, SNXW_I32, mt->global_total, NULL, err);
+            rc = check_const(m, mt, el->offset, SNXW_I32, mt->import_globals, NULL, err);
             if (rc != SNXW_OK)
             {
                 return rc;
@@ -380,7 +381,7 @@ static int check_segments(const SnxwModule *m, const struct SnxwMeta *mt, SnxwEr
             SnxwConstExpr e;
 
             (void)snxw_read_const_expr(&r, &e);
-            rc = check_const(m, mt, e, el->reftype, mt->global_total, NULL, err);
+            rc = check_const(m, mt, e, el->reftype, mt->import_globals, NULL, err);
             if (rc != SNXW_OK)
             {
                 return rc;
@@ -397,7 +398,7 @@ static int check_segments(const SnxwModule *m, const struct SnxwMeta *mt, SnxwEr
             {
                 return fail(err, SNXW_ERR_INDEX, d->offset.offset);
             }
-            rc = check_const(m, mt, d->offset, SNXW_I32, mt->global_total, NULL, err);
+            rc = check_const(m, mt, d->offset, SNXW_I32, mt->import_globals, NULL, err);
             if (rc != SNXW_OK)
             {
                 return rc;
@@ -407,7 +408,7 @@ static int check_segments(const SnxwModule *m, const struct SnxwMeta *mt, SnxwEr
     return SNXW_OK;
 }
 
-/* Spec 3.4.9 start function and 3.4.11 exports (names unique, 3.4.12). */
+/* Spec 3.4.7 start function and 3.4.8 exports (names unique, 3.4.10). */
 static int check_start_exports(const SnxwModule *m, const struct SnxwMeta *mt, SnxwError *err)
 {
     uint32_t i;

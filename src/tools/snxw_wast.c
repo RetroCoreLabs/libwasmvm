@@ -1,0 +1,848 @@
+/*
+ * snxw_wast.c - runs one command list of the official WebAssembly spec test
+ * suite (github.com/WebAssembly/testsuite) against snxwasm. Not part of the
+ * library.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (C) 2026 RetroCore Labs
+ *
+ * Usage: snxw_wast [-b budget] [-v] file.json
+ *
+ * The .json command list and the .wasm modules it names are written by the
+ * wast2json tool of wabt from a .wast file (src/tools/run-spec.sh does that).
+ * Commands carried out, as the spec interpreter's script format defines them:
+ *   module, register, action (invoke, get), assert_return (with
+ *   nan:canonical and nan:arithmetic, spec 4.3.3), assert_trap,
+ *   assert_exhaustion, assert_invalid, assert_malformed, assert_unlinkable,
+ *   assert_uninstantiable.
+ * assert_malformed and assert_invalid of the TEXT format (module_type
+ * "text") test a text-format reader; snxwasm reads only the binary format,
+ * so those are counted as "text" and listed, never as passed.
+ *
+ * Every call runs through snxw_run with `budget` instructions per call of
+ * snxw_run (default 1), so pause and resume are checked on every command.
+ *
+ * Output: one line per failure, "file:line: what", then one summary line
+ * "file: passed P failed F text T". Exit code 0 only when F is 0.
+ *
+ * The "spectest" host module is provided as the spec interpreter's
+ * script/host description gives it: print functions, global_i32 (666),
+ * global_i64 (666), global_f32 (666.6), global_f64 (666.6), a funcref table
+ * of 10..20 entries and a memory of 1..2 pages.
+ */
+#include <inttypes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "snxw/snxw_engine.h"
+#include "snxw/snxw_module.h"
+#include "snxw_json.h"
+
+#define MAX_MODULES 512u
+#define MAX_LINKS 4096u
+#define MAX_ARGS 64u
+
+typedef struct
+{
+    uint8_t *bytes;
+    SnxwModule mod;
+    SnxwInstance *inst;
+    char *name; /* "$name" from the script, or NULL */
+} Loaded;
+
+typedef struct
+{
+    const char *file; /* base name for messages */
+    char dir[1024];   /* folder of the .json, for the .wasm files */
+    uint64_t budget;
+    int verbose;
+    Loaded mods[MAX_MODULES];
+    uint32_t mod_count;
+    Loaded *current;
+    SnxwHostFunc funcs[MAX_LINKS];
+    uint32_t func_count;
+    SnxwHostGlobal globals[MAX_LINKS];
+    uint32_t global_count;
+    SnxwHostExport exports[MAX_LINKS];
+    uint32_t export_count;
+    Loaded spectest; /* the module that holds the spectest table and memory */
+    char *names[MAX_LINKS]; /* owned strings behind funcs/globals */
+    uint32_t name_count;
+    int passed;
+    int failed;
+    int text;
+} Runner;
+
+static const uint8_t k_i32[] = {SNXW_I32};
+static const uint8_t k_i64[] = {SNXW_I64};
+static const uint8_t k_f32[] = {SNXW_F32};
+static const uint8_t k_f64[] = {SNXW_F64};
+static const uint8_t k_i32_f32[] = {SNXW_I32, SNXW_F32};
+static const uint8_t k_f64_f64[] = {SNXW_F64, SNXW_F64};
+
+static int host_print(void *user, SnxwInstance *inst, const uint64_t *args, uint64_t *results)
+{
+    (void)user;
+    (void)inst;
+    (void)args;
+    (void)results;
+    return SNXW_HOST_DONE;
+}
+
+static void fail_at(Runner *r, const SnxwJson *cmd, const char *what)
+{
+    const SnxwJson *line = snxw_json_get(cmd, "line");
+
+    r->failed++;
+    printf("%s:%s: %s\n", r->file, (line != NULL && line->text != NULL) ? line->text : "?",
+           what);
+}
+
+static char *dup_str(Runner *r, const char *s)
+{
+    size_t n = strlen(s);
+    char *d = malloc(n + 1u);
+
+    if (d != NULL && r->name_count < MAX_LINKS)
+    {
+        memcpy(d, s, n + 1u);
+        r->names[r->name_count++] = d;
+        return d;
+    }
+    free(d);
+    return NULL;
+}
+
+static void add_spectest(Runner *r)
+{
+    static const struct
+    {
+        const char *field;
+        const uint8_t *params;
+        uint32_t count;
+    } prints[] = {
+        {"print", NULL, 0},           {"print_i32", k_i32, 1}, {"print_i64", k_i64, 1},
+        {"print_f32", k_f32, 1},      {"print_f64", k_f64, 1}, {"print_i32_f32", k_i32_f32, 2},
+        {"print_f64_f64", k_f64_f64, 2},
+    };
+    size_t i;
+    float f32 = 666.6f;
+    double f64 = 666.6;
+    uint32_t f32_bits;
+    uint64_t f64_bits;
+
+    for (i = 0; i < sizeof prints / sizeof prints[0]; i++)
+    {
+        SnxwHostFunc *h = &r->funcs[r->func_count++];
+
+        memset(h, 0, sizeof *h);
+        h->module = "spectest";
+        h->field = prints[i].field;
+        h->params = prints[i].params;
+        h->param_count = prints[i].count;
+        h->fn = host_print;
+    }
+    memcpy(&f32_bits, &f32, 4);
+    memcpy(&f64_bits, &f64, 8);
+    r->globals[r->global_count++] =
+        (SnxwHostGlobal){"spectest", "global_i32", SNXW_I32, false, 666};
+    r->globals[r->global_count++] =
+        (SnxwHostGlobal){"spectest", "global_i64", SNXW_I64, false, 666};
+    r->globals[r->global_count++] =
+        (SnxwHostGlobal){"spectest", "global_f32", SNXW_F32, false, f32_bits};
+    r->globals[r->global_count++] =
+        (SnxwHostGlobal){"spectest", "global_f64", SNXW_F64, false, f64_bits};
+}
+
+/* Run the prepared call to its end, `budget` instructions per snxw_run. */
+static int run_all(SnxwInstance *inst, uint64_t budget)
+{
+    int st;
+
+    do
+    {
+        st = snxw_run(inst, budget);
+    } while (st == SNXW_RUN_BUDGET);
+    return st;
+}
+
+static char *span_str(Runner *r, const SnxwModule *m, SnxwSpan s)
+{
+    char buf[1024];
+    size_t n = (s.length < sizeof buf - 1u) ? s.length : sizeof buf - 1u;
+
+    memcpy(buf, m->bytes + s.offset, n);
+    buf[n] = '\0';
+    return dup_str(r, buf);
+}
+
+/* register: every export of `ld` becomes importable under `as` (spec
+ * interpreter script: "register"). An import then binds to that very
+ * function, table, memory or global (SnxwHostExport). */
+static int do_register(Runner *r, Loaded *ld, const char *as)
+{
+    const SnxwModule *m = &ld->mod;
+    char *mod_name = dup_str(r, as);
+    uint32_t i;
+
+    if (mod_name == NULL || ld->inst == NULL)
+    {
+        return -1;
+    }
+    for (i = 0; i < m->export_count && r->export_count < MAX_LINKS; i++)
+    {
+        const SnxwExport *ex = &m->exports[i];
+        SnxwHostExport *e = &r->exports[r->export_count++];
+
+        e->module = mod_name;
+        e->field = span_str(r, m, ex->name);
+        e->inst = ld->inst;
+        e->kind = ex->kind;
+        e->index = ex->index;
+    }
+    return 0;
+}
+
+static uint8_t *read_file(const char *path, size_t *size)
+{
+    FILE *f = fopen(path, "rb");
+    uint8_t *buf = NULL;
+    long n;
+
+    if (f == NULL)
+    {
+        return NULL;
+    }
+    if (fseek(f, 0, SEEK_END) == 0 && (n = ftell(f)) >= 0 && fseek(f, 0, SEEK_SET) == 0)
+    {
+        buf = malloc((size_t)n + 1u);
+        if (buf != NULL && fread(buf, 1, (size_t)n, f) != (size_t)n)
+        {
+            free(buf);
+            buf = NULL;
+        }
+        *size = (size_t)n;
+    }
+    fclose(f);
+    return buf;
+}
+
+/* Stages a module reaches; the asserts check where it stops. */
+enum
+{
+    STAGE_NO_FILE = 0,
+    STAGE_MALFORMED = 1,   /* decode failed */
+    STAGE_INVALID = 2,     /* validation failed */
+    STAGE_UNLINKABLE = 3,  /* an import did not match */
+    STAGE_TRAPPED = 4,     /* segment init or start function trapped */
+    STAGE_OTHER = 5,       /* instantiation failed for another reason */
+    STAGE_READY = 6
+};
+
+/*
+ * Which assert a rejection answers is read from the result code, not from
+ * the function that found it: snxw_module_decode leaves instruction bytes to
+ * the validator, so a body that cannot be decoded (spec chapter 5: the
+ * module is malformed) is reported by snxw_module_validate with a decode
+ * code; and the decoder already refuses a non-constant instruction in a
+ * constant expression, which spec 3.3.10 makes a validation rule (invalid).
+ */
+static int stage_of_code(int code)
+{
+    switch (code)
+    {
+    case SNXW_ERR_BAD_CONST_EXPR:
+    case SNXW_ERR_INDEX:
+    case SNXW_ERR_TYPE:
+    case SNXW_ERR_INVALID:
+        return STAGE_INVALID;
+    case SNXW_ERR_LIMIT:
+    case SNXW_ERR_UNSUPPORTED:
+    case SNXW_ERR_NOMEM:
+    case SNXW_ERR_ARG:
+    case SNXW_ERR_STATE:
+        return STAGE_OTHER;
+    default:
+        return STAGE_MALFORMED;
+    }
+}
+
+/* Load, validate, instantiate and run the start function. `ld` keeps what
+ * was made; the stage reached is returned, with the engine code in *code. */
+static int load_module(Runner *r, const char *filename, Loaded *ld, int stop_after_validate,
+                       int *code)
+{
+    char path[2048];
+    size_t size = 0;
+    SnxwError err;
+    int rc;
+
+    memset(ld, 0, sizeof *ld);
+    *code = 0;
+    (void)snprintf(path, sizeof path, "%s/%s", r->dir, filename);
+    ld->bytes = read_file(path, &size);
+    if (ld->bytes == NULL)
+    {
+        return STAGE_NO_FILE;
+    }
+    rc = snxw_module_decode(ld->bytes, size, &ld->mod, &err);
+    if (rc == SNXW_OK)
+    {
+        rc = snxw_module_validate(&ld->mod, &err);
+    }
+    if (rc != SNXW_OK)
+    {
+        *code = rc;
+        return stage_of_code(rc);
+    }
+    if (stop_after_validate)
+    {
+        return STAGE_READY;
+    }
+    {
+        SnxwHostTable host = {r->funcs,   r->func_count,   r->globals,
+                              r->global_count, r->exports, r->export_count};
+
+        SnxwConfig cfg;
+
+        /* the suite grows memories and tables up to the spec limits */
+        snxw_config_default(&cfg);
+        cfg.max_memory_pages = 65536u;
+        cfg.max_table_size = UINT32_MAX;
+        rc = snxw_instance_new(&ld->mod, &host, &cfg, &ld->inst, &err);
+    }
+    *code = rc;
+    if (rc == SNXW_ERR_IMPORT || rc == SNXW_ERR_UNSUPPORTED)
+    {
+        return STAGE_UNLINKABLE;
+    }
+    if (rc == SNXW_ERR_TRAP)
+    {
+        return STAGE_TRAPPED;
+    }
+    if (rc != SNXW_OK)
+    {
+        return STAGE_OTHER;
+    }
+    if (ld->mod.has_start && run_all(ld->inst, r->budget) != SNXW_RUN_DONE)
+    {
+        *code = snxw_trap_code(ld->inst);
+        return STAGE_TRAPPED;
+    }
+    return STAGE_READY;
+}
+
+static void unload(Loaded *ld);
+
+/*
+ * The spectest table (funcref, 10..20 entries) and memory (1..2 pages) are
+ * those of a small module made here, exported as spectest.table and
+ * spectest.memory:
+ *   (module (table (export "table") 10 20 funcref)
+ *           (memory (export "memory") 1 2))
+ */
+static int add_spectest_storage(Runner *r)
+{
+    static const uint8_t bytes[] = {
+        0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
+        0x04, 0x05, 0x01, 0x70, 0x01, 0x0A, 0x14,       /* table section */
+        0x05, 0x04, 0x01, 0x01, 0x01, 0x02,             /* memory section */
+        0x07, 0x12, 0x02, 0x05, 't', 'a', 'b', 'l', 'e', 0x01, 0x00,
+        0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02, 0x00, /* export section */
+    };
+    Loaded *ld = &r->spectest;
+    SnxwError err;
+
+    memset(ld, 0, sizeof *ld);
+    ld->bytes = malloc(sizeof bytes);
+    if (ld->bytes == NULL)
+    {
+        return -1;
+    }
+    memcpy(ld->bytes, bytes, sizeof bytes);
+    if (snxw_module_decode(ld->bytes, sizeof bytes, &ld->mod, &err) != SNXW_OK ||
+        snxw_module_validate(&ld->mod, &err) != SNXW_OK ||
+        snxw_instance_new(&ld->mod, NULL, NULL, &ld->inst, &err) != SNXW_OK)
+    {
+        return -1;
+    }
+    return do_register(r, ld, "spectest");
+}
+
+static void unload(Loaded *ld)
+{
+    snxw_instance_free(ld->inst);
+    snxw_module_free(&ld->mod);
+    free(ld->bytes);
+    free(ld->name);
+    memset(ld, 0, sizeof *ld);
+}
+
+/* A module whose instantiation trapped may have written into shared
+ * tables and memories, and those writes may name its functions (spec
+ * 4.5.4), so its instance is kept (unnamed) until the end of the file.
+ * `ld` is always the free slot r->mods[r->mod_count]; the instance points
+ * at the module inside it, so the slot is kept, never copied. */
+static void drop_or_keep(Runner *r, Loaded *ld)
+{
+    if (ld->inst != NULL)
+    {
+        r->mod_count++;
+        return;
+    }
+    unload(ld);
+}
+
+static Loaded *find_loaded(Runner *r, const char *name)
+{
+    uint32_t i;
+
+    if (name == NULL)
+    {
+        return r->current;
+    }
+    for (i = r->mod_count; i > 0; i--)
+    {
+        if (r->mods[i - 1u].name != NULL && strcmp(r->mods[i - 1u].name, name) == 0)
+        {
+            return &r->mods[i - 1u];
+        }
+    }
+    return NULL;
+}
+
+/* Parse one script value {"type": ..., "value": ...} into a slot.
+ * Returns 0, or 1 for a NaN pattern (kind in *nan: 1 canonical, 2 arithmetic),
+ * 2 for "any non-null reference", -1 when it cannot be read. */
+static int parse_value(const SnxwJson *v, uint8_t *type, uint64_t *slot, int *nan)
+{
+    const char *t = snxw_json_str(v, "type");
+    const char *val = snxw_json_str(v, "value");
+
+    *nan = 0;
+    *slot = 0;
+    if (t == NULL)
+    {
+        return -1;
+    }
+    if (strcmp(t, "i32") == 0 || strcmp(t, "f32") == 0 || strcmp(t, "i64") == 0 ||
+        strcmp(t, "f64") == 0)
+    {
+        *type = (t[0] == 'i') ? ((t[1] == '3') ? SNXW_I32 : SNXW_I64)
+                              : ((t[1] == '3') ? SNXW_F32 : SNXW_F64);
+        if (val == NULL)
+        {
+            return -1;
+        }
+        if (strcmp(val, "nan:canonical") == 0 || strcmp(val, "nan:arithmetic") == 0)
+        {
+            *nan = (val[4] == 'c') ? 1 : 2;
+            return 1;
+        }
+        *slot = strtoull(val, NULL, 10);
+        return 0;
+    }
+    if (strcmp(t, "funcref") == 0 || strcmp(t, "externref") == 0)
+    {
+        *type = (t[0] == 'f') ? SNXW_FUNCREF : SNXW_EXTERNREF;
+        if (val == NULL)
+        {
+            return 2; /* any non-null reference of this type */
+        }
+        if (strcmp(val, "null") == 0)
+        {
+            return 0;
+        }
+        /* externref N crosses the interface as N + 1 (0 is null) */
+        *slot = strtoull(val, NULL, 10) + 1u;
+        return 0;
+    }
+    return -1;
+}
+
+/* Spec 4.3.3: a canonical NaN has only the top payload bit set; an
+ * arithmetic NaN has the top payload bit set (any sign, any other bits). */
+static int nan_matches(uint8_t type, uint64_t slot, int kind)
+{
+    if (type == SNXW_F32)
+    {
+        uint32_t b = (uint32_t)slot & 0x7FFFFFFFu;
+
+        return (kind == 1) ? (b == 0x7FC00000u) : ((b & 0x7FC00000u) == 0x7FC00000u);
+    }
+    {
+        uint64_t b = slot & 0x7FFFFFFFFFFFFFFFull;
+
+        return (kind == 1) ? (b == 0x7FF8000000000000ull)
+                           : ((b & 0x7FF8000000000000ull) == 0x7FF8000000000000ull);
+    }
+}
+
+typedef struct
+{
+    int status;      /* SNXW_RUN_*, or -1 when the action could not be done */
+    int trap;
+    uint64_t results[MAX_ARGS];
+    uint32_t count;
+} ActionResult;
+
+static void do_action(Runner *r, const SnxwJson *act, ActionResult *out)
+{
+    const char *type = snxw_json_str(act, "type");
+    const SnxwJson *field = snxw_json_get(act, "field");
+    Loaded *ld = find_loaded(r, snxw_json_str(act, "module"));
+    uint32_t index = 0;
+
+    memset(out, 0, sizeof *out);
+    out->status = -1;
+    if (type == NULL || field == NULL || field->text == NULL || ld == NULL || ld->inst == NULL)
+    {
+        return;
+    }
+    if (strcmp(type, "get") == 0)
+    {
+        if (snxw_instance_find_export(ld->inst, field->text, field->text_len, SNXW_KIND_GLOBAL,
+                                      &index) == SNXW_OK &&
+            snxw_global_get(ld->inst, index, &out->results[0]) == SNXW_OK)
+        {
+            out->status = SNXW_RUN_DONE;
+            out->count = 1;
+        }
+        return;
+    }
+    if (strcmp(type, "invoke") == 0 &&
+        snxw_instance_find_export(ld->inst, field->text, field->text_len, SNXW_KIND_FUNC,
+                                  &index) == SNXW_OK)
+    {
+        uint64_t args[MAX_ARGS];
+        uint32_t n = 0;
+        const SnxwJson *a;
+        const SnxwJson *list = snxw_json_get(act, "args");
+
+        for (a = (list != NULL) ? list->child : NULL; a != NULL && n < MAX_ARGS; a = a->next)
+        {
+            uint8_t t;
+            int nan;
+
+            if (parse_value(a, &t, &args[n++], &nan) != 0)
+            {
+                return;
+            }
+        }
+        if (snxw_call(ld->inst, index, args, n) != SNXW_OK)
+        {
+            return;
+        }
+        out->status = run_all(ld->inst, r->budget);
+        if (out->status == SNXW_RUN_DONE)
+        {
+            const uint64_t *res = snxw_results(ld->inst, &n);
+
+            out->count = (n < MAX_ARGS) ? n : MAX_ARGS;
+            memcpy(out->results, res, (size_t)out->count * sizeof(uint64_t));
+        }
+        out->trap = snxw_trap_code(ld->inst);
+    }
+}
+
+/* Does trap code `trap` stand for the reference interpreter's message
+ * `text`? The texts are those of the spec interpreter's traps. */
+static int trap_matches(int trap, const char *text)
+{
+    static const struct
+    {
+        int trap;
+        const char *text;
+    } map[] = {
+        {SNXW_TRAP_UNREACHABLE, "unreachable"},
+        {SNXW_TRAP_DIV_ZERO, "integer divide by zero"},
+        {SNXW_TRAP_INT_OVERFLOW, "integer overflow"},
+        {SNXW_TRAP_BAD_CONVERSION, "invalid conversion to integer"},
+        {SNXW_TRAP_MEMORY_OOB, "out of bounds memory access"},
+        {SNXW_TRAP_TABLE_OOB, "out of bounds table access"},
+        {SNXW_TRAP_TABLE_OOB, "undefined element"},
+        {SNXW_TRAP_NULL_ELEMENT, "uninitialized element"},
+        {SNXW_TRAP_INDIRECT_TYPE, "indirect call type mismatch"},
+        {SNXW_TRAP_STACK_EXHAUSTED, "call stack exhausted"},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof map / sizeof map[0]; i++)
+    {
+        if (map[i].trap == trap && text != NULL &&
+            strncmp(text, map[i].text, strlen(map[i].text)) == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void check_return(Runner *r, const SnxwJson *cmd, const ActionResult *ar)
+{
+    const SnxwJson *exp = snxw_json_get(cmd, "expected");
+    const SnxwJson *e;
+    uint32_t i = 0;
+    char msg[256];
+
+    if (ar->status != SNXW_RUN_DONE)
+    {
+        (void)snprintf(msg, sizeof msg, "assert_return: status %d (%s)", ar->status,
+                       snxw_trap_text(ar->trap));
+        fail_at(r, cmd, msg);
+        return;
+    }
+    for (e = (exp != NULL) ? exp->child : NULL; e != NULL; e = e->next, i++)
+    {
+        uint8_t t = 0;
+        uint64_t want = 0;
+        int nan = 0;
+        int kind = parse_value(e, &t, &want, &nan);
+        uint64_t got = (i < ar->count) ? ar->results[i] : 0;
+        int ok;
+
+        if (t == SNXW_I32 || t == SNXW_F32)
+        {
+            got &= 0xFFFFFFFFull;
+        }
+        ok = (i < ar->count) &&
+             ((kind == 0 && got == want) || (kind == 1 && nan_matches(t, got, nan)) ||
+              (kind == 2 && got != 0));
+        if (!ok)
+        {
+            (void)snprintf(msg, sizeof msg,
+                           "assert_return: result %u is 0x%" PRIx64 ", expected %s", i, got,
+                           (snxw_json_str(e, "value") != NULL) ? snxw_json_str(e, "value")
+                                                               : "non-null");
+            fail_at(r, cmd, msg);
+            return;
+        }
+    }
+    if (i != ar->count)
+    {
+        fail_at(r, cmd, "assert_return: wrong result count");
+        return;
+    }
+    r->passed++;
+}
+
+static void run_command(Runner *r, const SnxwJson *cmd)
+{
+    const char *type = snxw_json_str(cmd, "type");
+    const char *filename = snxw_json_str(cmd, "filename");
+    const char *module_type = snxw_json_str(cmd, "module_type");
+    const char *text = snxw_json_str(cmd, "text");
+    char msg[512];
+    ActionResult ar;
+    Loaded *tmp;
+    int code = 0;
+    int stage;
+
+    if (type == NULL)
+    {
+        fail_at(r, cmd, "command without a type");
+        return;
+    }
+    if (strcmp(type, "module") == 0)
+    {
+        Loaded *ld;
+        const char *name = snxw_json_str(cmd, "name");
+
+        if (r->mod_count >= MAX_MODULES || filename == NULL)
+        {
+            fail_at(r, cmd, "module: too many modules or no file");
+            return;
+        }
+        ld = &r->mods[r->mod_count];
+        stage = load_module(r, filename, ld, 0, &code);
+        if (stage != STAGE_READY)
+        {
+            (void)snprintf(msg, sizeof msg, "module %s: stopped at stage %d, code %d", filename,
+                           stage, code);
+            fail_at(r, cmd, msg);
+            drop_or_keep(r, ld);
+            r->current = NULL;
+            return;
+        }
+        if (name != NULL)
+        {
+            ld->name = malloc(strlen(name) + 1u);
+            if (ld->name != NULL)
+            {
+                memcpy(ld->name, name, strlen(name) + 1u);
+            }
+        }
+        r->mod_count++;
+        r->current = ld;
+        r->passed++;
+        return;
+    }
+    if (strcmp(type, "register") == 0)
+    {
+        Loaded *ld = find_loaded(r, snxw_json_str(cmd, "name"));
+        const char *as = snxw_json_str(cmd, "as");
+
+        if (ld == NULL || as == NULL || do_register(r, ld, as) != 0)
+        {
+            fail_at(r, cmd, "register: no such module");
+            return;
+        }
+        r->passed++;
+        return;
+    }
+    if (strcmp(type, "action") == 0)
+    {
+        do_action(r, snxw_json_get(cmd, "action"), &ar);
+        if (ar.status != SNXW_RUN_DONE)
+        {
+            (void)snprintf(msg, sizeof msg, "action: status %d (%s)", ar.status,
+                           snxw_trap_text(ar.trap));
+            fail_at(r, cmd, msg);
+            return;
+        }
+        r->passed++;
+        return;
+    }
+    if (strcmp(type, "assert_return") == 0)
+    {
+        do_action(r, snxw_json_get(cmd, "action"), &ar);
+        check_return(r, cmd, &ar);
+        return;
+    }
+    if (strcmp(type, "assert_trap") == 0 || strcmp(type, "assert_exhaustion") == 0)
+    {
+        do_action(r, snxw_json_get(cmd, "action"), &ar);
+        if (ar.status != SNXW_RUN_TRAP || !trap_matches(ar.trap, text))
+        {
+            (void)snprintf(msg, sizeof msg, "%s: status %d trap \"%s\", expected \"%s\"", type,
+                           ar.status, snxw_trap_text(ar.trap), (text != NULL) ? text : "");
+            fail_at(r, cmd, msg);
+            return;
+        }
+        r->passed++;
+        return;
+    }
+    if (strcmp(type, "assert_malformed") == 0 || strcmp(type, "assert_invalid") == 0 ||
+        strcmp(type, "assert_unlinkable") == 0 || strcmp(type, "assert_uninstantiable") == 0)
+    {
+        int want;
+
+        if (module_type != NULL && strcmp(module_type, "text") == 0)
+        {
+            r->text++;
+            if (r->verbose)
+            {
+                printf("%s:%s: text format, not applicable\n", r->file,
+                       snxw_json_get(cmd, "line")->text);
+            }
+            return;
+        }
+        want = (type[7] == 'm') ? STAGE_MALFORMED
+               : (type[7] == 'i') ? STAGE_INVALID
+               : (type[9] == 'l') ? STAGE_UNLINKABLE
+                                  : STAGE_TRAPPED;
+        if (r->mod_count >= MAX_MODULES)
+        {
+            fail_at(r, cmd, "too many modules");
+            return;
+        }
+        tmp = &r->mods[r->mod_count];
+        stage = (filename != NULL) ? load_module(r, filename, tmp, 0, &code) : STAGE_NO_FILE;
+        drop_or_keep(r, tmp);
+        if (stage != want)
+        {
+            (void)snprintf(msg, sizeof msg,
+                           "%s %s: stopped at stage %d (code %d), expected %d (\"%s\")", type,
+                           (filename != NULL) ? filename : "?", stage, code, want,
+                           (text != NULL) ? text : "");
+            fail_at(r, cmd, msg);
+            return;
+        }
+        r->passed++;
+        return;
+    }
+    (void)snprintf(msg, sizeof msg, "unknown command \"%s\"", type);
+    fail_at(r, cmd, msg);
+}
+
+int main(int argc, char **argv)
+{
+    static Runner r;
+    const char *path = NULL;
+    const char *slash;
+    uint8_t *src;
+    size_t size = 0;
+    SnxwJson *root;
+    const SnxwJson *cmd;
+    const SnxwJson *cmds;
+    int i;
+    uint32_t k;
+
+    r.budget = 1;
+    for (i = 1; i < argc; i++)
+    {
+        if (strcmp(argv[i], "-b") == 0 && i + 1 < argc)
+        {
+            r.budget = strtoull(argv[++i], NULL, 10);
+        }
+        else if (strcmp(argv[i], "-v") == 0)
+        {
+            r.verbose = 1;
+        }
+        else
+        {
+            path = argv[i];
+        }
+    }
+    if (path == NULL || r.budget == 0)
+    {
+        fprintf(stderr, "usage: snxw_wast [-b budget] [-v] file.json\n");
+        return 2;
+    }
+    slash = strrchr(path, '/');
+    r.file = (slash != NULL) ? slash + 1 : path;
+    if (slash != NULL)
+    {
+        (void)snprintf(r.dir, sizeof r.dir, "%.*s", (int)(slash - path), path);
+    }
+    else
+    {
+        (void)snprintf(r.dir, sizeof r.dir, ".");
+    }
+    src = read_file(path, &size);
+    root = (src != NULL) ? snxw_json_parse((const char *)src, size) : NULL;
+    free(src);
+    cmds = snxw_json_get(root, "commands");
+    if (cmds == NULL)
+    {
+        fprintf(stderr, "%s: cannot read the command list\n", path);
+        snxw_json_free(root);
+        return 2;
+    }
+    add_spectest(&r);
+    if (add_spectest_storage(&r) != 0)
+    {
+        fprintf(stderr, "cannot make the spectest table and memory\n");
+        snxw_json_free(root);
+        return 2;
+    }
+    for (cmd = cmds->child; cmd != NULL; cmd = cmd->next)
+    {
+        run_command(&r, cmd);
+    }
+    printf("%s: passed %d failed %d text %d\n", r.file, r.passed, r.failed, r.text);
+    /* importers first: an instance must outlive those that import from it */
+    for (k = r.mod_count; k > 0; k--)
+    {
+        unload(&r.mods[k - 1u]);
+    }
+    unload(&r.spectest);
+    for (k = 0; k < r.name_count; k++)
+    {
+        free(r.names[k]);
+    }
+    snxw_json_free(root);
+    return (r.failed == 0) ? 0 : 1;
+}
