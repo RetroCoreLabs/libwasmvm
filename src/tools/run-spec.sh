@@ -1,15 +1,15 @@
 #!/bin/sh
-# run-spec.sh - run the official WebAssembly spec test suite against snxwasm.
+# run-spec.sh - run the official WebAssembly spec test suite against libwasmvm.
 #
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 RetroCore Labs
 #
-# Usage: run-spec.sh WAST2JSON TESTSUITE_DIR SNXW_WAST WORK_DIR
+# Usage: run-spec.sh WAST2JSON TESTSUITE_DIR WASMVM_WAST WORK_DIR
 #
 #   WAST2JSON      the wast2json program of wabt (a tool on the build machine;
 #                  this script is the only place that knows about wabt)
 #   TESTSUITE_DIR  the suite checkout (git submodule src/external/testsuite)
-#   SNXW_WAST      the runner program built from src/tools/snxw_wast.c
+#   WASMVM_WAST      the runner program built from src/tools/wasmvm_wast.c
 #   WORK_DIR       scratch folder for the .json and .wasm files (made fresh)
 #
 # Every top-level .wast of the suite is converted and run, the SIMD files
@@ -24,7 +24,7 @@
 set -u
 
 if [ $# -ne 4 ]; then
-    echo "usage: run-spec.sh WAST2JSON TESTSUITE_DIR SNXW_WAST WORK_DIR" >&2
+    echo "usage: run-spec.sh WAST2JSON TESTSUITE_DIR WASMVM_WAST WORK_DIR" >&2
     exit 1
 fi
 W2J=$1
@@ -33,7 +33,7 @@ RUNNER=$3
 WORK=$4
 
 if [ ! -x "$W2J" ]; then
-    echo "NOT RUN: wast2json not found (configure with -DSNXW_WAST2JSON=<path>)"
+    echo "NOT RUN: wast2json not found (configure with -DWASMVM_WAST2JSON=<path>)"
     exit 1
 fi
 if [ ! -f "$SUITE/i32.wast" ]; then

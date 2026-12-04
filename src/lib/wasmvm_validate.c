@@ -1,7 +1,7 @@
 /*
- * snxw_validate.c - module-level validation (spec 2.0 chapter 3, section 3.4
+ * wasmvm_validate.c - module-level validation (spec 2.0 chapter 3, section 3.4
  * "Modules"): index spaces, limits, constant expressions, segments, start
- * function, exports. Function bodies are checked in snxw_vbody.c.
+ * function, exports. Function bodies are checked in wasmvm_vbody.c.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (C) 2026 RetroCore Labs
@@ -9,21 +9,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "snxw_engine_internal.h"
+#include "wasmvm_engine_internal.h"
 
 /* Record an error and return its code. */
-static int fail(SnxwError *err, int code, size_t offset)
+static int fail(WasmvmError *err, int code, size_t offset)
 {
     if (err != NULL)
     {
-        err->code = (SnxwResult)code;
+        err->code = (WasmvmResult)code;
         err->offset = offset;
         err->section_id = 0xFF;
     }
     return code;
 }
 
-void snxw_meta_free(struct SnxwMeta *meta)
+void wasmvm_meta_free(struct WasmvmMeta *meta)
 {
     uint32_t i;
 
@@ -53,7 +53,7 @@ static void *zalloc(size_t n, size_t size)
 }
 
 /* Spec 3.4 "Modules": build the index spaces, imports first (spec 2.5.1). */
-static int build_spaces(const SnxwModule *m, struct SnxwMeta *mt, SnxwError *err)
+static int build_spaces(const WasmvmModule *m, struct WasmvmMeta *mt, WasmvmError *err)
 {
     uint32_t i;
     uint32_t nf = 0;
@@ -63,12 +63,12 @@ static int build_spaces(const SnxwModule *m, struct SnxwMeta *mt, SnxwError *err
 
     for (i = 0; i < m->import_count; i++)
     {
-        const SnxwImport *im = &m->imports[i];
+        const WasmvmImport *im = &m->imports[i];
 
-        nf += (im->kind == SNXW_KIND_FUNC) ? 1u : 0u;
-        ng += (im->kind == SNXW_KIND_GLOBAL) ? 1u : 0u;
-        nt += (im->kind == SNXW_KIND_TABLE) ? 1u : 0u;
-        nm += (im->kind == SNXW_KIND_MEMORY) ? 1u : 0u;
+        nf += (im->kind == WASMVM_KIND_FUNC) ? 1u : 0u;
+        ng += (im->kind == WASMVM_KIND_GLOBAL) ? 1u : 0u;
+        nt += (im->kind == WASMVM_KIND_TABLE) ? 1u : 0u;
+        nm += (im->kind == WASMVM_KIND_MEMORY) ? 1u : 0u;
     }
     mt->import_funcs = nf;
     mt->import_globals = ng;
@@ -77,32 +77,32 @@ static int build_spaces(const SnxwModule *m, struct SnxwMeta *mt, SnxwError *err
     mt->table_total = nt + m->table_count;
     mt->memory_total = nm + m->memory_count;
     mt->func_types = zalloc(mt->func_total, sizeof(uint32_t));
-    mt->global_types = zalloc(mt->global_total, sizeof(SnxwGlobalType));
-    mt->table_types = zalloc(mt->table_total, sizeof(SnxwTableType));
-    mt->funcs = zalloc(m->func_count, sizeof(SnxwFuncMeta));
+    mt->global_types = zalloc(mt->global_total, sizeof(WasmvmGlobalType));
+    mt->table_types = zalloc(mt->table_total, sizeof(WasmvmTableType));
+    mt->funcs = zalloc(m->func_count, sizeof(WasmvmFuncMeta));
     if (mt->func_types == NULL || mt->global_types == NULL || mt->table_types == NULL ||
         mt->funcs == NULL)
     {
-        return fail(err, SNXW_ERR_NOMEM, 0);
+        return fail(err, WASMVM_ERR_NOMEM, 0);
     }
     nf = ng = nt = 0;
     for (i = 0; i < m->import_count; i++)
     {
-        const SnxwImport *im = &m->imports[i];
+        const WasmvmImport *im = &m->imports[i];
 
-        if (im->kind == SNXW_KIND_FUNC)
+        if (im->kind == WASMVM_KIND_FUNC)
         {
             if (im->func_type >= m->type_count) /* spec 3.4.9 imports */
             {
-                return fail(err, SNXW_ERR_INDEX, im->field_name.offset);
+                return fail(err, WASMVM_ERR_INDEX, im->field_name.offset);
             }
             mt->func_types[nf++] = im->func_type;
         }
-        else if (im->kind == SNXW_KIND_GLOBAL)
+        else if (im->kind == WASMVM_KIND_GLOBAL)
         {
             mt->global_types[ng++] = im->global;
         }
-        else if (im->kind == SNXW_KIND_TABLE)
+        else if (im->kind == WASMVM_KIND_TABLE)
         {
             mt->table_types[nt++] = im->table;
         }
@@ -115,7 +115,7 @@ static int build_spaces(const SnxwModule *m, struct SnxwMeta *mt, SnxwError *err
     {
         if (m->func_types[i] >= m->type_count)
         {
-            return fail(err, SNXW_ERR_INDEX, 0);
+            return fail(err, WASMVM_ERR_INDEX, 0);
         }
         mt->func_types[nf + i] = m->func_types[i];
     }
@@ -131,38 +131,38 @@ static int build_spaces(const SnxwModule *m, struct SnxwMeta *mt, SnxwError *err
     {
         mt->memory = m->memories[0];
     }
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
 /* Spec 3.2.1 limits and 3.2.5 memory types; 2.0 allows one memory (3.4). */
-static int check_limits(const struct SnxwMeta *mt, SnxwError *err)
+static int check_limits(const struct WasmvmMeta *mt, WasmvmError *err)
 {
     uint32_t i;
 
     for (i = 0; i < mt->table_total; i++)
     {
-        const SnxwLimits *l = &mt->table_types[i].limits;
+        const WasmvmLimits *l = &mt->table_types[i].limits;
 
         if (l->has_max && l->min > l->max)
         {
-            return fail(err, SNXW_ERR_INVALID, 0);
+            return fail(err, WASMVM_ERR_INVALID, 0);
         }
     }
     if (mt->memory_total > 1)
     {
-        return fail(err, SNXW_ERR_INVALID, 0);
+        return fail(err, WASMVM_ERR_INVALID, 0);
     }
     if (mt->memory_total == 1)
     {
-        const SnxwLimits *l = &mt->memory;
+        const WasmvmLimits *l = &mt->memory;
 
-        if (l->min > SNXW_SPEC_MAX_PAGES || (l->has_max && l->max > SNXW_SPEC_MAX_PAGES) ||
+        if (l->min > WASMVM_SPEC_MAX_PAGES || (l->has_max && l->max > WASMVM_SPEC_MAX_PAGES) ||
             (l->has_max && l->min > l->max))
         {
-            return fail(err, SNXW_ERR_INVALID, 0);
+            return fail(err, WASMVM_ERR_INVALID, 0);
         }
     }
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
 /*
@@ -171,10 +171,10 @@ static int check_limits(const struct SnxwMeta *mt, SnxwError *err)
  * giving type `want`. When `refs` is not NULL, ref.func marks the index
  * there instead of checking it (first pass that builds C.refs).
  */
-static int check_const(const SnxwModule *m, const struct SnxwMeta *mt, SnxwConstExpr e,
-                       uint8_t want, uint32_t global_limit, bool *refs, SnxwError *err)
+static int check_const(const WasmvmModule *m, const struct WasmvmMeta *mt, WasmvmConstExpr e,
+                       uint8_t want, uint32_t global_limit, bool *refs, WasmvmError *err)
 {
-    SnxwReader r = {m->bytes, e.offset, e.offset + e.length};
+    WasmvmReader r = {m->bytes, e.offset, e.offset + e.length};
     uint32_t depth = 0;
     uint8_t got = 0;
 
@@ -186,9 +186,9 @@ static int check_const(const SnxwModule *m, const struct SnxwMeta *mt, SnxwConst
         int64_t v64;
         int32_t v32;
 
-        if (snxw_leb_byte(&r, &op) != SNXW_OK)
+        if (wasmvm_leb_byte(&r, &op) != WASMVM_OK)
         {
-            return fail(err, SNXW_ERR_TRUNCATED, at);
+            return fail(err, WASMVM_ERR_TRUNCATED, at);
         }
         if (op == 0x0B)
         {
@@ -198,76 +198,76 @@ static int check_const(const SnxwModule *m, const struct SnxwMeta *mt, SnxwConst
         switch (op)
         {
         case 0x41:
-            (void)snxw_leb_s32(&r, &v32);
-            got = SNXW_I32;
+            (void)wasmvm_leb_s32(&r, &v32);
+            got = WASMVM_I32;
             break;
         case 0x42:
-            (void)snxw_leb_s64(&r, &v64);
-            got = SNXW_I64;
+            (void)wasmvm_leb_s64(&r, &v64);
+            got = WASMVM_I64;
             break;
         case 0x43:
-            (void)snxw_leb_skip(&r, 4);
-            got = SNXW_F32;
+            (void)wasmvm_leb_skip(&r, 4);
+            got = WASMVM_F32;
             break;
         case 0x44:
-            (void)snxw_leb_skip(&r, 8);
-            got = SNXW_F64;
+            (void)wasmvm_leb_skip(&r, 8);
+            got = WASMVM_F64;
             break;
         case 0xD0:
-            (void)snxw_leb_byte(&r, &got);
+            (void)wasmvm_leb_byte(&r, &got);
             break;
         case 0xD2:
-            (void)snxw_leb_u32(&r, &idx);
+            (void)wasmvm_leb_u32(&r, &idx);
             if (idx >= mt->func_total)
             {
-                return fail(err, SNXW_ERR_INDEX, at);
+                return fail(err, WASMVM_ERR_INDEX, at);
             }
             if (refs != NULL)
             {
                 refs[idx] = true;
             }
-            got = SNXW_FUNCREF;
+            got = WASMVM_FUNCREF;
             break;
         case 0x23:
-            (void)snxw_leb_u32(&r, &idx);
+            (void)wasmvm_leb_u32(&r, &idx);
             if (refs != NULL)
             {
                 break; /* first pass: only ref.func matters */
             }
             if (idx >= global_limit)
             {
-                return fail(err, SNXW_ERR_INDEX, at);
+                return fail(err, WASMVM_ERR_INDEX, at);
             }
             if (mt->global_types[idx].is_mutable)
             {
-                return fail(err, SNXW_ERR_INVALID, at);
+                return fail(err, WASMVM_ERR_INVALID, at);
             }
             got = mt->global_types[idx].valtype;
             break;
         default: /* 0xFD v128.const, the only constant 0xFD instruction
                   * (spec 3.3.10 constant expressions; the decoder checked
                   * the sub-opcode 12 and the 16 bytes) */
-            (void)snxw_leb_u32(&r, &idx);
-            (void)snxw_leb_skip(&r, 16);
-            got = SNXW_V128;
+            (void)wasmvm_leb_u32(&r, &idx);
+            (void)wasmvm_leb_skip(&r, 16);
+            got = WASMVM_V128;
             break;
         }
     }
     if (refs != NULL)
     {
-        return SNXW_OK;
+        return WASMVM_OK;
     }
     if (depth != 1 || got != want)
     {
-        return fail(err, SNXW_ERR_TYPE, e.offset);
+        return fail(err, WASMVM_ERR_TYPE, e.offset);
     }
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
 /* Spec 3.4.10: C.refs is every function index named in globals, element
  * segments and exports (outside function bodies). */
-static int collect_refs(const SnxwModule *m, const struct SnxwMeta *mt, bool *refs,
-                        SnxwError *err)
+static int collect_refs(const WasmvmModule *m, const struct WasmvmMeta *mt, bool *refs,
+                        WasmvmError *err)
 {
     uint32_t i;
     uint32_t k;
@@ -276,32 +276,32 @@ static int collect_refs(const SnxwModule *m, const struct SnxwMeta *mt, bool *re
     for (i = 0; i < m->global_count; i++)
     {
         rc = check_const(m, mt, m->globals[i].init, 0, mt->global_total, refs, err);
-        if (rc != SNXW_OK)
+        if (rc != WASMVM_OK)
         {
             return rc;
         }
     }
     for (i = 0; i < m->export_count; i++)
     {
-        if (m->exports[i].kind == SNXW_KIND_FUNC && m->exports[i].index < mt->func_total)
+        if (m->exports[i].kind == WASMVM_KIND_FUNC && m->exports[i].index < mt->func_total)
         {
             refs[m->exports[i].index] = true;
         }
     }
     for (i = 0; i < m->elem_count; i++)
     {
-        const SnxwElem *el = &m->elems[i];
-        SnxwReader r = {m->bytes, el->items.offset, el->items.offset + el->items.length};
+        const WasmvmElem *el = &m->elems[i];
+        WasmvmReader r = {m->bytes, el->items.offset, el->items.offset + el->items.length};
 
         for (k = 0; k < el->item_count; k++)
         {
             if (el->uses_exprs)
             {
-                SnxwConstExpr e;
+                WasmvmConstExpr e;
 
-                if (snxw_read_const_expr(&r, &e) != SNXW_OK)
+                if (wasmvm_read_const_expr(&r, &e) != WASMVM_OK)
                 {
-                    return fail(err, SNXW_ERR_TRUNCATED, r.pos);
+                    return fail(err, WASMVM_ERR_TRUNCATED, r.pos);
                 }
                 rc = check_const(m, mt, e, 0, mt->global_total, refs, err);
             }
@@ -309,25 +309,25 @@ static int collect_refs(const SnxwModule *m, const struct SnxwMeta *mt, bool *re
             {
                 uint32_t f = 0;
 
-                (void)snxw_leb_u32(&r, &f);
-                rc = (f < mt->func_total) ? SNXW_OK : fail(err, SNXW_ERR_INDEX, r.pos);
-                if (rc == SNXW_OK)
+                (void)wasmvm_leb_u32(&r, &f);
+                rc = (f < mt->func_total) ? WASMVM_OK : fail(err, WASMVM_ERR_INDEX, r.pos);
+                if (rc == WASMVM_OK)
                 {
                     refs[f] = true;
                 }
             }
-            if (rc != SNXW_OK)
+            if (rc != WASMVM_OK)
             {
                 return rc;
             }
         }
     }
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
 /* Spec 3.4.4 globals, 3.4.5 element segments, 3.4.6 data segments; all are
  * validated under C' of spec 3.4.10, which holds only the imported globals. */
-static int check_segments(const SnxwModule *m, const struct SnxwMeta *mt, SnxwError *err)
+static int check_segments(const WasmvmModule *m, const struct WasmvmMeta *mt, WasmvmError *err)
 {
     uint32_t i;
     uint32_t k;
@@ -338,39 +338,39 @@ static int check_segments(const SnxwModule *m, const struct SnxwMeta *mt, SnxwEr
         /* initialisers see only the imported globals (spec 3.4.10, C') */
         rc = check_const(m, mt, m->globals[i].init, m->globals[i].type.valtype,
                          mt->import_globals, NULL, err);
-        if (rc != SNXW_OK)
+        if (rc != WASMVM_OK)
         {
             return rc;
         }
     }
     for (i = 0; i < m->elem_count; i++)
     {
-        const SnxwElem *el = &m->elems[i];
-        SnxwReader r = {m->bytes, el->items.offset, el->items.offset + el->items.length};
+        const WasmvmElem *el = &m->elems[i];
+        WasmvmReader r = {m->bytes, el->items.offset, el->items.offset + el->items.length};
 
         if (el->mode == 0)
         {
             if (el->table >= mt->table_total)
             {
-                return fail(err, SNXW_ERR_INDEX, el->offset.offset);
+                return fail(err, WASMVM_ERR_INDEX, el->offset.offset);
             }
             if (mt->table_types[el->table].reftype != el->reftype)
             {
-                return fail(err, SNXW_ERR_TYPE, el->offset.offset);
+                return fail(err, WASMVM_ERR_TYPE, el->offset.offset);
             }
-            rc = check_const(m, mt, el->offset, SNXW_I32, mt->import_globals, NULL, err);
-            if (rc != SNXW_OK)
+            rc = check_const(m, mt, el->offset, WASMVM_I32, mt->import_globals, NULL, err);
+            if (rc != WASMVM_OK)
             {
                 return rc;
             }
         }
         for (k = 0; el->uses_exprs && k < el->item_count; k++)
         {
-            SnxwConstExpr e;
+            WasmvmConstExpr e;
 
-            (void)snxw_read_const_expr(&r, &e);
+            (void)wasmvm_read_const_expr(&r, &e);
             rc = check_const(m, mt, e, el->reftype, mt->import_globals, NULL, err);
-            if (rc != SNXW_OK)
+            if (rc != WASMVM_OK)
             {
                 return rc;
             }
@@ -378,129 +378,129 @@ static int check_segments(const SnxwModule *m, const struct SnxwMeta *mt, SnxwEr
     }
     for (i = 0; i < m->data_count; i++)
     {
-        const SnxwData *d = &m->datas[i];
+        const WasmvmData *d = &m->datas[i];
 
         if (d->mode == 0)
         {
             if (d->memory >= mt->memory_total)
             {
-                return fail(err, SNXW_ERR_INDEX, d->offset.offset);
+                return fail(err, WASMVM_ERR_INDEX, d->offset.offset);
             }
-            rc = check_const(m, mt, d->offset, SNXW_I32, mt->import_globals, NULL, err);
-            if (rc != SNXW_OK)
+            rc = check_const(m, mt, d->offset, WASMVM_I32, mt->import_globals, NULL, err);
+            if (rc != WASMVM_OK)
             {
                 return rc;
             }
         }
     }
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
 /* Spec 3.4.7 start function and 3.4.8 exports (names unique, 3.4.10). */
-static int check_start_exports(const SnxwModule *m, const struct SnxwMeta *mt, SnxwError *err)
+static int check_start_exports(const WasmvmModule *m, const struct WasmvmMeta *mt, WasmvmError *err)
 {
     uint32_t i;
     uint32_t k;
 
     if (m->has_start)
     {
-        const SnxwFuncType *ft;
+        const WasmvmFuncType *ft;
 
         if (m->start_func >= mt->func_total)
         {
-            return fail(err, SNXW_ERR_INDEX, 0);
+            return fail(err, WASMVM_ERR_INDEX, 0);
         }
         ft = &m->types[mt->func_types[m->start_func]];
         if (ft->param_count != 0 || ft->result_count != 0)
         {
-            return fail(err, SNXW_ERR_TYPE, 0);
+            return fail(err, WASMVM_ERR_TYPE, 0);
         }
     }
     for (i = 0; i < m->export_count; i++)
     {
-        const SnxwExport *ex = &m->exports[i];
-        uint32_t limit = (ex->kind == SNXW_KIND_FUNC)     ? mt->func_total
-                         : (ex->kind == SNXW_KIND_TABLE)  ? mt->table_total
-                         : (ex->kind == SNXW_KIND_MEMORY) ? mt->memory_total
+        const WasmvmExport *ex = &m->exports[i];
+        uint32_t limit = (ex->kind == WASMVM_KIND_FUNC)     ? mt->func_total
+                         : (ex->kind == WASMVM_KIND_TABLE)  ? mt->table_total
+                         : (ex->kind == WASMVM_KIND_MEMORY) ? mt->memory_total
                                                           : mt->global_total;
 
         if (ex->index >= limit)
         {
-            return fail(err, SNXW_ERR_INDEX, ex->name.offset);
+            return fail(err, WASMVM_ERR_INDEX, ex->name.offset);
         }
         for (k = 0; k < i; k++)
         {
-            const SnxwExport *o = &m->exports[k];
+            const WasmvmExport *o = &m->exports[k];
 
             if (o->name.length == ex->name.length &&
                 memcmp(m->bytes + o->name.offset, m->bytes + ex->name.offset,
                        ex->name.length) == 0)
             {
-                return fail(err, SNXW_ERR_INVALID, ex->name.offset);
+                return fail(err, WASMVM_ERR_INVALID, ex->name.offset);
             }
         }
     }
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
-static int validate_all(SnxwModule *m, struct SnxwMeta *mt, SnxwError *err)
+static int validate_all(WasmvmModule *m, struct WasmvmMeta *mt, WasmvmError *err)
 {
     bool *refs;
     uint32_t i;
     int rc = build_spaces(m, mt, err);
 
-    if (rc == SNXW_OK)
+    if (rc == WASMVM_OK)
     {
         rc = check_limits(mt, err);
     }
-    if (rc != SNXW_OK)
+    if (rc != WASMVM_OK)
     {
         return rc;
     }
     refs = zalloc(mt->func_total, sizeof(bool));
     if (refs == NULL)
     {
-        return fail(err, SNXW_ERR_NOMEM, 0);
+        return fail(err, WASMVM_ERR_NOMEM, 0);
     }
     rc = collect_refs(m, mt, refs, err);
-    if (rc == SNXW_OK)
+    if (rc == WASMVM_OK)
     {
         rc = check_segments(m, mt, err);
     }
-    if (rc == SNXW_OK)
+    if (rc == WASMVM_OK)
     {
         rc = check_start_exports(m, mt, err);
     }
-    for (i = 0; rc == SNXW_OK && i < m->code_count; i++)
+    for (i = 0; rc == WASMVM_OK && i < m->code_count; i++)
     {
-        rc = snxw_validate_body(m, mt, i, refs, &mt->funcs[i], err);
+        rc = wasmvm_validate_body(m, mt, i, refs, &mt->funcs[i], err);
     }
     free(refs);
     return rc;
 }
 
-int snxw_module_validate(SnxwModule *module, SnxwError *err)
+int wasmvm_module_validate(WasmvmModule *module, WasmvmError *err)
 {
-    struct SnxwMeta *mt;
+    struct WasmvmMeta *mt;
     int rc;
 
     if (module == NULL || (module->bytes == NULL && module->size != 0))
     {
-        return fail(err, SNXW_ERR_ARG, 0);
+        return fail(err, WASMVM_ERR_ARG, 0);
     }
-    snxw_meta_free(module->meta);
+    wasmvm_meta_free(module->meta);
     module->meta = NULL;
     mt = calloc(1, sizeof *mt);
     if (mt == NULL)
     {
-        return fail(err, SNXW_ERR_NOMEM, 0);
+        return fail(err, WASMVM_ERR_NOMEM, 0);
     }
     rc = validate_all(module, mt, err);
-    if (rc != SNXW_OK)
+    if (rc != WASMVM_OK)
     {
-        snxw_meta_free(mt);
+        wasmvm_meta_free(mt);
         return rc;
     }
     module->meta = mt;
-    return SNXW_OK;
+    return WASMVM_OK;
 }

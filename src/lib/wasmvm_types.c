@@ -1,5 +1,5 @@
 /*
- * snxw_types.c - readers for the small building blocks of a module:
+ * wasmvm_types.c - readers for the small building blocks of a module:
  * names, value types, limits and constant expressions.
  *
  * SPDX-License-Identifier: MIT
@@ -9,17 +9,17 @@
  * and 5.4 "Instructions" (only the opcodes allowed in a constant
  * expression, spec 3.3.10).
  */
-#include "snxw_internal.h"
+#include "wasmvm_internal.h"
 
 #include <stdlib.h>
 
-int snxw_fail_at(SnxwReader *r, size_t pos, int code)
+int wasmvm_fail_at(WasmvmReader *r, size_t pos, int code)
 {
     r->pos = pos;
     return code;
 }
 
-int snxw_alloc_vec(const SnxwReader *r, uint32_t count, size_t size, size_t min_bytes,
+int wasmvm_alloc_vec(const WasmvmReader *r, uint32_t count, size_t size, size_t min_bytes,
                    void **out)
 {
     void *p;
@@ -27,19 +27,19 @@ int snxw_alloc_vec(const SnxwReader *r, uint32_t count, size_t size, size_t min_
     *out = NULL;
     if (count == 0)
     {
-        return SNXW_OK;
+        return WASMVM_OK;
     }
     if ((size_t)count > (r->end - r->pos) / min_bytes)
     {
-        return SNXW_ERR_TRUNCATED;
+        return WASMVM_ERR_TRUNCATED;
     }
     p = calloc((size_t)count, size);
     if (p == NULL)
     {
-        return SNXW_ERR_NOMEM;
+        return WASMVM_ERR_NOMEM;
     }
     *out = p;
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
 /*
@@ -107,94 +107,94 @@ static size_t utf8_check(const uint8_t *s, size_t n)
     return n;
 }
 
-int snxw_read_name(SnxwReader *r, SnxwSpan *out)
+int wasmvm_read_name(WasmvmReader *r, WasmvmSpan *out)
 {
     uint32_t len;
     size_t start;
     size_t bad;
-    int rc = snxw_leb_u32(r, &len);
+    int rc = wasmvm_leb_u32(r, &len);
 
-    if (rc != SNXW_OK)
+    if (rc != WASMVM_OK)
     {
         return rc;
     }
     start = r->pos;
-    rc = snxw_leb_skip(r, len);
-    if (rc != SNXW_OK)
+    rc = wasmvm_leb_skip(r, len);
+    if (rc != WASMVM_OK)
     {
         return rc;
     }
     bad = utf8_check(r->base + start, len);
     if (bad != len)
     {
-        return snxw_fail_at(r, start + bad, SNXW_ERR_BAD_UTF8);
+        return wasmvm_fail_at(r, start + bad, WASMVM_ERR_BAD_UTF8);
     }
     out->offset = start;
     out->length = len;
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
-int snxw_read_valtype(SnxwReader *r, uint8_t *out)
+int wasmvm_read_valtype(WasmvmReader *r, uint8_t *out)
 {
     size_t at = r->pos;
     uint8_t b;
-    int rc = snxw_leb_byte(r, &b);
+    int rc = wasmvm_leb_byte(r, &b);
 
-    if (rc != SNXW_OK)
+    if (rc != WASMVM_OK)
     {
         return rc;
     }
     switch (b)
     {
-    case SNXW_I32:
-    case SNXW_I64:
-    case SNXW_F32:
-    case SNXW_F64:
-    case SNXW_V128:
-    case SNXW_FUNCREF:
-    case SNXW_EXTERNREF:
+    case WASMVM_I32:
+    case WASMVM_I64:
+    case WASMVM_F32:
+    case WASMVM_F64:
+    case WASMVM_V128:
+    case WASMVM_FUNCREF:
+    case WASMVM_EXTERNREF:
         *out = b;
-        return SNXW_OK;
+        return WASMVM_OK;
     default:
-        return snxw_fail_at(r, at, SNXW_ERR_BAD_TYPE);
+        return wasmvm_fail_at(r, at, WASMVM_ERR_BAD_TYPE);
     }
 }
 
-int snxw_read_reftype(SnxwReader *r, uint8_t *out)
+int wasmvm_read_reftype(WasmvmReader *r, uint8_t *out)
 {
     size_t at = r->pos;
     uint8_t b;
-    int rc = snxw_leb_byte(r, &b);
+    int rc = wasmvm_leb_byte(r, &b);
 
-    if (rc != SNXW_OK)
+    if (rc != WASMVM_OK)
     {
         return rc;
     }
-    if (b != SNXW_FUNCREF && b != SNXW_EXTERNREF)
+    if (b != WASMVM_FUNCREF && b != WASMVM_EXTERNREF)
     {
-        return snxw_fail_at(r, at, SNXW_ERR_BAD_TYPE);
+        return wasmvm_fail_at(r, at, WASMVM_ERR_BAD_TYPE);
     }
     *out = b;
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
-int snxw_read_limits(SnxwReader *r, SnxwLimits *out)
+int wasmvm_read_limits(WasmvmReader *r, WasmvmLimits *out)
 {
     size_t at = r->pos;
     uint8_t flag;
-    int rc = snxw_leb_byte(r, &flag);
+    int rc = wasmvm_leb_byte(r, &flag);
 
-    if (rc != SNXW_OK)
+    if (rc != WASMVM_OK)
     {
         return rc;
     }
     /* 0x00 min, 0x01 min max. (0x02/0x03 are the threads proposal, not 2.0.) */
     if (flag > 1u)
     {
-        return snxw_fail_at(r, at, SNXW_ERR_BAD_LIMITS);
+        return wasmvm_fail_at(r, at, WASMVM_ERR_BAD_LIMITS);
     }
-    rc = snxw_leb_u32(r, &out->min);
-    if (rc != SNXW_OK)
+    rc = wasmvm_leb_u32(r, &out->min);
+    if (rc != WASMVM_OK)
     {
         return rc;
     }
@@ -202,7 +202,7 @@ int snxw_read_limits(SnxwReader *r, SnxwLimits *out)
     out->max = 0;
     if (out->has_max)
     {
-        rc = snxw_leb_u32(r, &out->max);
+        rc = wasmvm_leb_u32(r, &out->max);
     }
     return rc;
 }
@@ -219,7 +219,7 @@ static bool is_known_opcode(uint8_t op)
 }
 
 /* Read the immediate of one constant-expression opcode `op`. */
-static int const_expr_operand(SnxwReader *r, uint8_t op, size_t at)
+static int const_expr_operand(WasmvmReader *r, uint8_t op, size_t at)
 {
     int32_t s32;
     int64_t s64;
@@ -229,42 +229,42 @@ static int const_expr_operand(SnxwReader *r, uint8_t op, size_t at)
     switch (op)
     {
     case 0x41: /* i32.const n:i32 */
-        return snxw_leb_s32(r, &s32);
+        return wasmvm_leb_s32(r, &s32);
     case 0x42: /* i64.const n:i64 */
-        return snxw_leb_s64(r, &s64);
+        return wasmvm_leb_s64(r, &s64);
     case 0x43: /* f32.const z:f32, 4 bytes little-endian (spec 5.2.3) */
-        return snxw_leb_skip(r, 4);
+        return wasmvm_leb_skip(r, 4);
     case 0x44: /* f64.const z:f64, 8 bytes */
-        return snxw_leb_skip(r, 8);
+        return wasmvm_leb_skip(r, 8);
     case 0x23: /* global.get x:globalidx */
     case 0xD2: /* ref.func x:funcidx */
-        return snxw_leb_u32(r, &u32);
+        return wasmvm_leb_u32(r, &u32);
     case 0xD0: /* ref.null t:reftype */
-        return snxw_read_reftype(r, &ref);
+        return wasmvm_read_reftype(r, &ref);
     case 0xFD: /* prefix: only v128.const (0xFD 12:u32, 16 bytes) is constant */
     {
         size_t sub_at = r->pos;
-        int rc = snxw_leb_u32(r, &u32);
+        int rc = wasmvm_leb_u32(r, &u32);
 
-        if (rc != SNXW_OK)
+        if (rc != WASMVM_OK)
         {
             return rc;
         }
         if (u32 != 12u)
         {
-            return snxw_fail_at(r, sub_at, SNXW_ERR_BAD_CONST_EXPR);
+            return wasmvm_fail_at(r, sub_at, WASMVM_ERR_BAD_CONST_EXPR);
         }
-        return snxw_leb_skip(r, 16);
+        return wasmvm_leb_skip(r, 16);
     }
     default:
         /* a byte that is no instruction makes the module malformed (5.4);
          * a real instruction that is not constant breaks rule 3.3.10 */
-        return snxw_fail_at(r, at,
-                            is_known_opcode(op) ? SNXW_ERR_BAD_CONST_EXPR : SNXW_ERR_BAD_OPCODE);
+        return wasmvm_fail_at(r, at,
+                            is_known_opcode(op) ? WASMVM_ERR_BAD_CONST_EXPR : WASMVM_ERR_BAD_OPCODE);
     }
 }
 
-int snxw_read_const_expr(SnxwReader *r, SnxwConstExpr *out)
+int wasmvm_read_const_expr(WasmvmReader *r, WasmvmConstExpr *out)
 {
     size_t start = r->pos;
 
@@ -272,9 +272,9 @@ int snxw_read_const_expr(SnxwReader *r, SnxwConstExpr *out)
     {
         size_t at = r->pos;
         uint8_t op;
-        int rc = snxw_leb_byte(r, &op);
+        int rc = wasmvm_leb_byte(r, &op);
 
-        if (rc != SNXW_OK)
+        if (rc != WASMVM_OK)
         {
             return rc;
         }
@@ -283,12 +283,12 @@ int snxw_read_const_expr(SnxwReader *r, SnxwConstExpr *out)
             break;
         }
         rc = const_expr_operand(r, op, at);
-        if (rc != SNXW_OK)
+        if (rc != WASMVM_OK)
         {
             return rc;
         }
     }
     out->offset = start;
     out->length = r->pos - start;
-    return SNXW_OK;
+    return WASMVM_OK;
 }

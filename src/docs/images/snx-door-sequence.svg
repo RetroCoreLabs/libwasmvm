@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1130" viewBox="0 0 1200 1130"><defs><marker id="ah16a34a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#16a34a"/></marker><marker id="ahca8a04" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ca8a04"/></marker><marker id="ahdb2777" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#db2777"/></marker><marker id="ahea580c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ea580c"/></marker></defs><rect x="4" y="4" width="1192" height="1122" rx="26" fill="#ffffff" stroke="#cbd5e1" stroke-width="2" fill-opacity="1.0"/>
 <text x="48" y="62" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="30" font-weight="800" fill="#0f172a" text-anchor="start">One monitor call through the door</text>
-<text x="48" y="94" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="400" fill="#475569" text-anchor="start">What happens, in order, when a .snx program calls SINTRAN (sintranx src/subsys/snx/snx.c, libwasmvm snxw_engine.h).</text>
+<text x="48" y="94" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="400" fill="#475569" text-anchor="start">What happens, in order, when a .snx program calls SINTRAN (sintranx src/subsys/snx/snx.c, libwasmvm wasmvm_engine.h).</text>
 <line x1="150" y1="190" x2="150" y2="1095" stroke="#db2777" stroke-width="2" stroke-dasharray="6 6" opacity="0.6"/>
 <rect x="55" y="120" width="190" height="62" rx="14" fill="#fce7f3" stroke="#db2777" stroke-width="2" fill-opacity="1.0"/>
 <text x="150" y="148" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="800" fill="#831843" text-anchor="middle">.snx program</text>
@@ -33,11 +33,11 @@
 <text x="120" y="307" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#ffffff" text-anchor="middle">2</text>
 <path d="M 393 364 L 612 364" fill="none" stroke="#ea580c" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#ahea580c)"/>
 <text x="502.5" y="354" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">host function: note base and record</text>
-<text x="502.5" y="386" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">answers SNXW_HOST_PARK</text>
+<text x="502.5" y="386" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">answers WASMVM_HOST_PARK</text>
 <circle cx="355" cy="364" r="13" fill="#ea580c"/>
 <text x="355" y="369" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#ffffff" text-anchor="middle">3</text>
 <path d="M 393 426 L 612 426" fill="none" stroke="#ea580c" stroke-width="2.4" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#ahea580c)"/>
-<text x="502.5" y="416" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">snxw_run returns PARKED</text>
+<text x="502.5" y="416" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">wasmvm_run returns PARKED</text>
 <circle cx="355" cy="426" r="13" fill="#ea580c"/>
 <text x="355" y="431" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#ffffff" text-anchor="middle">4</text>
 <path d="M 628 488 L 847 488" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#ah16a34a)"/>
@@ -70,8 +70,8 @@
 <circle cx="885" cy="922" r="13" fill="#16a34a"/>
 <text x="885" y="927" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#ffffff" text-anchor="middle">8</text>
 <path d="M 612 984 L 393 984" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#ah16a34a)"/>
-<text x="502.5" y="974" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">snxw_host_resume(result)</text>
-<text x="502.5" y="1006" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">then snxw_run again</text>
+<text x="502.5" y="974" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">wasmvm_host_resume(result)</text>
+<text x="502.5" y="1006" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#475569" text-anchor="middle">then wasmvm_run again</text>
 <circle cx="650" cy="984" r="13" fill="#16a34a"/>
 <text x="650" y="989" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#ffffff" text-anchor="middle">9</text>
 <path d="M 377 1046 L 158 1046" fill="none" stroke="#ea580c" stroke-width="2.4" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#ahea580c)"/>

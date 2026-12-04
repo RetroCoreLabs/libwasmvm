@@ -3,19 +3,19 @@
 <text x="48" y="94" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="400" fill="#475569" text-anchor="start">A WebAssembly 2.0 engine in C, written from the specification. Bytes go in at the left; a host program drives it through one small C interface.</text>
 <rect x="40" y="122" width="1120" height="116" rx="16" fill="#1e293b" fill-opacity="1.0"/>
 <text x="60" y="152" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#94a3b8" text-anchor="start">PUBLIC C INTERFACE</text>
-<text x="1140" y="152" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="end">src/include/snxw/snxw_module.h · snxw_engine.h</text>
+<text x="1140" y="152" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#94a3b8" text-anchor="end">src/include/wasmvm/wasmvm_module.h · wasmvm_engine.h</text>
 <text x="60" y="182" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#fbbf24" text-anchor="start">Load</text>
-<text x="60" y="206" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#e2e8f0" text-anchor="start">snxw_module_decode</text>
-<text x="60" y="226" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#e2e8f0" text-anchor="start">snxw_module_validate</text>
-<text x="290" y="182" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#fbbf24" text-anchor="start">Start</text>
-<text x="290" y="206" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#e2e8f0" text-anchor="start">snxw_config_default</text>
-<text x="290" y="226" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#e2e8f0" text-anchor="start">snxw_instance_new</text>
-<text x="520" y="182" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#fbbf24" text-anchor="start">Run</text>
-<text x="520" y="206" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#e2e8f0" text-anchor="start">snxw_call  ·  snxw_run(budget)</text>
-<text x="520" y="226" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#e2e8f0" text-anchor="start">snxw_host_resume  ·  snxw_host_trap</text>
-<text x="830" y="182" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#fbbf24" text-anchor="start">Read back</text>
-<text x="830" y="206" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#e2e8f0" text-anchor="start">snxw_results  ·  snxw_trap_code</text>
-<text x="830" y="226" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#e2e8f0" text-anchor="start">snxw_instance_memory  ·  snxw_global_get</text>
+<text x="60" y="206" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">wasmvm_module_decode</text>
+<text x="60" y="226" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">wasmvm_module_validate</text>
+<text x="265" y="182" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#fbbf24" text-anchor="start">Start</text>
+<text x="265" y="206" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">wasmvm_config_default</text>
+<text x="265" y="226" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">wasmvm_instance_new</text>
+<text x="470" y="182" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#fbbf24" text-anchor="start">Run</text>
+<text x="470" y="206" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">wasmvm_call  ·  wasmvm_run(budget)</text>
+<text x="470" y="226" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">wasmvm_host_resume  ·  wasmvm_host_trap</text>
+<text x="800" y="182" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="800" fill="#fbbf24" text-anchor="start">Read back</text>
+<text x="800" y="206" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">wasmvm_results  ·  wasmvm_trap_code</text>
+<text x="800" y="226" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">wasmvm_instance_memory  ·  wasmvm_global_get</text>
 <text x="40" y="278" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="800" fill="#475569" text-anchor="start">PIPELINE</text>
 <rect x="40" y="340" width="112" height="130" rx="14" fill="#f1f5f9" stroke="#64748b" stroke-width="2" stroke-dasharray="6 4" fill-opacity="1.0"/>
 <text x="96" y="392" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="800" fill="#334155" text-anchor="middle">.wasm</text>
@@ -31,7 +31,7 @@
 <text x="192" y="410" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">LEB128 number and the</text>
 <text x="192" y="431" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">section order. Never reads</text>
 <text x="192" y="452" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">past the end of the buffer.</text>
-<text x="192" y="504" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#1e3a8a" text-anchor="start">snxw_module.c  sections.c</text>
+<text x="192" y="504" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#1e3a8a" text-anchor="start">wasmvm_module.c  sections.c</text>
 <text x="192" y="522" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#1e3a8a" text-anchor="start">segments.c  types.c  leb.c</text>
 <rect x="430" y="300" width="232" height="236" rx="16" fill="#ede9fe" stroke="#7c3aed" stroke-width="2" fill-opacity="1.0"/>
 <circle cx="456" cy="330" r="15" fill="#7c3aed"/>
@@ -44,8 +44,8 @@
 <text x="446" y="431" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">control stacks). Leaves</text>
 <text x="446" y="452" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">side tables: where each</text>
 <text x="446" y="473" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">block's else and end are.</text>
-<text x="446" y="504" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#4c1d95" text-anchor="start">snxw_validate.c</text>
-<text x="446" y="522" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#4c1d95" text-anchor="start">snxw_vbody.c</text>
+<text x="446" y="504" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#4c1d95" text-anchor="start">wasmvm_validate.c</text>
+<text x="446" y="522" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#4c1d95" text-anchor="start">wasmvm_vbody.c</text>
 <rect x="684" y="300" width="232" height="236" rx="16" fill="#ccfbf1" stroke="#0d9488" stroke-width="2" fill-opacity="1.0"/>
 <circle cx="710" cy="330" r="15" fill="#0d9488"/>
 <text x="710" y="336" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="800" fill="#ffffff" text-anchor="middle">3</text>
@@ -57,7 +57,7 @@
 <text x="700" y="431" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">instance). Makes memory,</text>
 <text x="700" y="452" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">tables, globals, segments;</text>
 <text x="700" y="473" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">applies the host's limits.</text>
-<text x="700" y="522" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#134e4a" text-anchor="start">snxw_instance.c</text>
+<text x="700" y="522" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#134e4a" text-anchor="start">wasmvm_instance.c</text>
 <rect x="938" y="300" width="232" height="236" rx="16" fill="#ffedd5" stroke="#ea580c" stroke-width="2" fill-opacity="1.0"/>
 <circle cx="964" cy="330" r="15" fill="#ea580c"/>
 <text x="964" y="336" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="800" fill="#ffffff" text-anchor="middle">4</text>
@@ -70,8 +70,8 @@
 <text x="954" y="452" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">instruction and go on</text>
 <text x="954" y="473" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">later. Details below.</text>
 <text x="954" y="494" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start"></text>
-<text x="954" y="504" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#7c2d12" text-anchor="start">snxw_exec.c  numeric.c</text>
-<text x="954" y="522" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#7c2d12" text-anchor="start">snxw_simd.c</text>
+<text x="954" y="504" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#7c2d12" text-anchor="start">wasmvm_exec.c  numeric.c</text>
+<text x="954" y="522" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#7c2d12" text-anchor="start">wasmvm_simd.c</text>
 <path d="M 152 405 L 172 405" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah64748b)"/>
 <path d="M 410 405 L 426 405" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah2563eb)"/>
 <path d="M 664 405 L 680 405" fill="none" stroke="#7c3aed" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah7c3aed)"/>
@@ -105,7 +105,7 @@
 <text x="334" y="850" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="800" fill="#7c2d12" text-anchor="middle">label stack</text>
 <text x="230" y="696" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="middle" font-style="italic">sized once, from the host's limits</text>
 <rect x="366" y="672" width="250" height="34" rx="17" fill="#ffffff" stroke="#ea580c" stroke-width="2" fill-opacity="1.0"/>
-<text x="491" y="695" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="15" font-weight="700" fill="#7c2d12" text-anchor="middle">snxw_run(inst, budget)</text>
+<text x="491" y="695" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="15" font-weight="700" fill="#7c2d12" text-anchor="middle">wasmvm_run(inst, budget)</text>
 <path d="M 384 708 L 384 735 L 402 735" fill="none" stroke="#16a34a" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah16a34a)"/>
 <text x="408" y="740" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="14" font-weight="800" fill="#16a34a" text-anchor="start">DONE</text>
 <text x="478" y="740" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">finished; results ready</text>
@@ -135,7 +135,7 @@
 <path d="M 680 718 L 697 718" fill="none" stroke="#0d9488" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah0d9488)"/>
 <rect x="940" y="568" width="220" height="300" rx="16" fill="#dcfce7" stroke="#16a34a" stroke-width="2" fill-opacity="1.0"/>
 <text x="958" y="602" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="800" fill="#14532d" text-anchor="start">Host program</text>
-<text x="958" y="624" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start" font-style="italic">for example sintranx</text>
+<text x="958" y="624" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start" font-style="italic">the program that uses the engine</text>
 <text x="958" y="658" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">Provides the imports:</text>
 <text x="958" y="679" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">host functions it wrote</text>
 <text x="958" y="700" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="400" fill="#0f172a" text-anchor="start">in C.</text>

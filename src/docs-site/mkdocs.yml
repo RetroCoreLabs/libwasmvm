@@ -1,4 +1,4 @@
-# snxwasm documentation site (GitHub Pages: retrocorelabs.github.io/snxwasm/).
+# libwasmvm documentation site (GitHub Pages: retrocorelabs.github.io/libwasmvm/).
 #
 # Tool: MkDocs + Material. The repository had no site generator before; its
 # documentation is hand-written guides (src/docs) plus a C API reference, and
@@ -11,18 +11,18 @@
 #   python3 src/docs-site/gen_site.py --report <test report .md> --out <dir>
 #   mkdocs build --strict -f <dir>/mkdocs.yml -d <site dir>
 
-site_name: snxwasm
+site_name: libwasmvm
 site_description: A small WebAssembly engine library in C, resumable and isolated
-site_url: https://retrocorelabs.github.io/snxwasm/
-repo_url: https://github.com/RetroCoreLabs/snxwasm
-repo_name: RetroCoreLabs/snxwasm
+site_url: https://retrocorelabs.github.io/libwasmvm/
+repo_url: https://github.com/RetroCoreLabs/libwasmvm
+repo_name: RetroCoreLabs/libwasmvm
 edit_uri: ""
 copyright: Copyright (C) 2026 RetroCore Labs - MIT licence
 
 theme:
   name: material
-  logo: assets/snxwasm.svg
-  favicon: assets/snxwasm.svg
+  logo: assets/libwasmvm.svg
+  favicon: assets/libwasmvm.svg
   icon:
     repo: fontawesome/brands/github
   palette:
@@ -56,8 +56,8 @@ extra:
   generator: false
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/RetroCoreLabs/snxwasm
-      name: snxwasm on GitHub
+      link: https://github.com/RetroCoreLabs/libwasmvm
+      name: libwasmvm on GitHub
 
 plugins:
   - search

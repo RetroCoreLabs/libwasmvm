@@ -40,8 +40,8 @@ jobs:
           tar xzf wabt-$WABT_VERSION-linux-x64.tar.gz
       - name: Configure
         run: >
-          cmake -S . -B ../build -DSNXW_WERROR=ON
-          -DSNXW_WAST2JSON=${{ runner.temp }}/wabt-${{ env.WABT_VERSION }}/bin/wast2json
+          cmake -S . -B ../build -DWASMVM_WERROR=ON
+          -DWASMVM_WAST2JSON=${{ runner.temp }}/wabt-${{ env.WABT_VERSION }}/bin/wast2json
       - name: Build
         id: build
         run: cmake --build ../build -j4
@@ -50,7 +50,7 @@ jobs:
       - name: Test report
         if: ${{ !cancelled() && steps.build.outcome != 'failure' }}
         run: |
-          ../build/snxw_unit_tests --results > ../build/unit-results.txt || true
+          ../build/wasmvm_unit_tests --results > ../build/unit-results.txt || true
           python3 tools/test_report.py --unit ../build/unit-results.txt \
             --spec-dir ../build/spec --commit "$GITHUB_SHA" \
             --date "$(date -u '+%Y-%m-%d %H:%M UTC')" \
@@ -85,8 +85,8 @@ jobs:
           tar xzf wabt-$WABT_VERSION-linux-x64.tar.gz
       - name: Configure (ASan + UBSan)
         run: >
-          cmake -S . -B ../build -DSNXW_WERROR=ON -DSNXW_SANITIZE=ON
-          -DSNXW_WAST2JSON=${{ runner.temp }}/wabt-${{ env.WABT_VERSION }}/bin/wast2json
+          cmake -S . -B ../build -DWASMVM_WERROR=ON -DWASMVM_SANITIZE=ON
+          -DWASMVM_WAST2JSON=${{ runner.temp }}/wabt-${{ env.WABT_VERSION }}/bin/wast2json
       - name: Build
         run: cmake --build ../build -j4
       - name: Test (all ctest groups, sanitizers on)

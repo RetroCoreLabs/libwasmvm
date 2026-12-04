@@ -1,12 +1,12 @@
 /*
- * snxw_exec.c - the resumable interpreter (spec 2.0 section 4.4
+ * wasmvm_exec.c - the resumable interpreter (spec 2.0 section 4.4
  * "Instructions"; design.md section 4).
  *
  * SPDX-License-Identifier: MIT
  * Copyright (C) 2026 RetroCore Labs
  *
  * The interpreter runs the validated instruction bytes directly. Every
- * piece of state is in the SnxwInstance the call was made on: the value
+ * piece of state is in the WasmvmInstance the call was made on: the value
  * stack (locals and operands of every frame), the frame stack and the label
  * stack. A frame may run a function of another instance (an import of
  * another instance's function, or a funcref from a shared table); its code,
@@ -19,21 +19,21 @@
  *
  * Budget: one unit per instruction executed, except the bulk instructions
  * (memory.fill / copy / init, table.fill / copy / init), which cost one
- * unit per SNXW_BULK_BYTES_PER_UNIT bytes or SNXW_BULK_REFS_PER_UNIT
+ * unit per WASMVM_BULK_BYTES_PER_UNIT bytes or WASMVM_BULK_REFS_PER_UNIT
  * entries, at least one. When the budget is used up the loop returns
- * SNXW_RUN_BUDGET with pc at the next instruction, and the next snxw_run
+ * WASMVM_RUN_BUDGET with pc at the next instruction, and the next wasmvm_run
  * starts exactly there. A bulk instruction that is not finished keeps what
- * is left in inst->bulk (pc is already past it) and the next snxw_run
+ * is left in inst->bulk (pc is already past it) and the next wasmvm_run
  * finishes it first (design.md section 4).
  *
- * The code was validated (snxw_vbody.c), so immediates are read here
+ * The code was validated (wasmvm_vbody.c), so immediates are read here
  * without bounds checks: a validated body always ends with its 0x0B
  * inside the module buffer, and every LEB128 number in it is well formed.
  */
 #include <stdlib.h>
 #include <string.h>
 
-#include "snxw_engine_internal.h"
+#include "wasmvm_engine_internal.h"
 
 /* Unchecked LEB128 readers for validated code (spec 5.2.2). */
 static uint64_t rd_uleb(const uint8_t *b, size_t *pc)
@@ -76,7 +76,7 @@ static uint32_t rd_u32(const uint8_t *b, size_t *pc)
 }
 
 /* Parameter and result counts of a block type at *pc (spec 5.4.1). */
-static void rd_blocktype(const SnxwModule *m, size_t *pc, uint32_t *np, uint32_t *nr)
+static void rd_blocktype(const WasmvmModule *m, size_t *pc, uint32_t *np, uint32_t *nr)
 {
     uint8_t b = m->bytes[*pc];
 
@@ -102,7 +102,7 @@ static void rd_blocktype(const SnxwModule *m, size_t *pc, uint32_t *np, uint32_t
 }
 
 /* Side-table entry of the block or if whose opcode is at `pc`. */
-static const SnxwCtl *find_ctl(const SnxwFuncMeta *fm, size_t pc)
+static const WasmvmCtl *find_ctl(const WasmvmFuncMeta *fm, size_t pc)
 {
     uint32_t lo = 0;
     uint32_t hi = fm->ctl_count;
@@ -124,57 +124,57 @@ static const SnxwCtl *find_ctl(const SnxwFuncMeta *fm, size_t pc)
 }
 
 /* Two function types are equal when params and results match (4.4.8). */
-static bool same_type(const SnxwFuncType *a, const SnxwFuncType *b)
+static bool same_type(const WasmvmFuncType *a, const WasmvmFuncType *b)
 {
     return a->param_count == b->param_count && a->result_count == b->result_count &&
            (a->param_count == 0 || memcmp(a->params, b->params, a->param_count) == 0) &&
            (a->result_count == 0 || memcmp(a->results, b->results, a->result_count) == 0);
 }
 
-static int set_trap(SnxwInstance *inst, int code)
+static int set_trap(WasmvmInstance *inst, int code)
 {
-    inst->state = SNXW_ST_TRAP;
+    inst->state = WASMVM_ST_TRAP;
     inst->trap = code;
-    return SNXW_ST_TRAP;
+    return WASMVM_ST_TRAP;
 }
 
 /* Call host function `func` of `owner` with its arguments on top of the
  * value stack of `inst`. The host function is given `owner`, so it sees the
  * memory of the instance that imported it. */
-static int enter_host(SnxwInstance *inst, SnxwInstance *owner, uint32_t func,
-                      const SnxwFuncType *ft)
+static int enter_host(WasmvmInstance *inst, WasmvmInstance *owner, uint32_t func,
+                      const WasmvmFuncType *ft)
 {
-    const SnxwHostFunc *hf = owner->host_funcs[func];
+    const WasmvmHostFunc *hf = owner->host_funcs[func];
     uint32_t base = inst->value_top - ft->param_count;
     int ans;
 
-    (void)snxw_to_public(inst->flat, inst->values + base, ft->params, ft->param_count);
+    (void)wasmvm_to_public(inst->flat, inst->values + base, ft->params, ft->param_count);
     ans = hf->fn(hf->user, owner, inst->flat, inst->scratch);
     inst->value_top = base;
-    if (ans == SNXW_HOST_DONE)
+    if (ans == WASMVM_HOST_DONE)
     {
-        (void)snxw_from_public(inst->values + base, inst->scratch, ft->results,
+        (void)wasmvm_from_public(inst->values + base, inst->scratch, ft->results,
                                ft->result_count);
         inst->value_top = base + ft->result_count;
-        return SNXW_ST_READY;
+        return WASMVM_ST_READY;
     }
-    if (ans == SNXW_HOST_PARK)
+    if (ans == WASMVM_HOST_PARK)
     {
         inst->park_results = ft->result_count;
         inst->park_types = ft->results;
-        inst->state = SNXW_ST_PARKED;
-        return SNXW_ST_PARKED;
+        inst->state = WASMVM_ST_PARKED;
+        return WASMVM_ST_PARKED;
     }
-    return set_trap(inst, SNXW_TRAP_HOST);
+    return set_trap(inst, WASMVM_TRAP_HOST);
 }
 
-int snxw_enter(SnxwInstance *inst, SnxwInstance *owner, uint32_t func)
+int wasmvm_enter(WasmvmInstance *inst, WasmvmInstance *owner, uint32_t func)
 {
-    const SnxwModule *m = owner->mod;
-    const struct SnxwMeta *mt = owner->meta;
-    const SnxwFuncType *ft = &m->types[mt->func_types[func]];
-    const SnxwFuncMeta *fm;
-    SnxwFrame *fr;
+    const WasmvmModule *m = owner->mod;
+    const struct WasmvmMeta *mt = owner->meta;
+    const WasmvmFuncType *ft = &m->types[mt->func_types[func]];
+    const WasmvmFuncMeta *fm;
+    WasmvmFrame *fr;
     uint32_t base;
 
     /* an imported function is either a host function or the function
@@ -183,7 +183,7 @@ int snxw_enter(SnxwInstance *inst, SnxwInstance *owner, uint32_t func)
      * Each hop goes to an instance made earlier, so the chain ends. */
     while (func < mt->import_funcs)
     {
-        const SnxwFuncInst *fi = owner->funcs[func];
+        const WasmvmFuncInst *fi = owner->funcs[func];
 
         if (owner->host_funcs[func] != NULL)
         {
@@ -202,11 +202,11 @@ int snxw_enter(SnxwInstance *inst, SnxwInstance *owner, uint32_t func)
         (uint64_t)base + fm->local_count + fm->max_height > inst->cfg.max_value_slots ||
         (uint64_t)inst->label_top + fm->max_depth > inst->cfg.max_labels)
     {
-        return set_trap(inst, SNXW_TRAP_STACK_EXHAUSTED);
+        return set_trap(inst, WASMVM_TRAP_STACK_EXHAUSTED);
     }
     /* declared locals start at zero (spec 4.4.10 invocation, default values) */
     memset(inst->values + inst->value_top, 0,
-           (size_t)(fm->local_count - ft->param_count) * sizeof(SnxwSlot));
+           (size_t)(fm->local_count - ft->param_count) * sizeof(WasmvmSlot));
     fr = &inst->frames[inst->frame_top++];
     fr->owner = owner;
     fr->func = func;
@@ -215,12 +215,12 @@ int snxw_enter(SnxwInstance *inst, SnxwInstance *owner, uint32_t func)
     fr->label_base = inst->label_top;
     fr->arity = ft->result_count;
     inst->value_top = base + fm->local_count;
-    return SNXW_ST_READY;
+    return WASMVM_ST_READY;
 }
 
 /* Effective address check for an access of `size` bytes (spec 4.4.7):
  * computed in 64 bits so address + offset cannot wrap. */
-static uint8_t *mem_at(SnxwInstance *inst, uint32_t addr, uint32_t offset, uint32_t size)
+static uint8_t *mem_at(WasmvmInstance *inst, uint32_t addr, uint32_t offset, uint32_t size)
 {
     uint64_t ea = (uint64_t)addr + offset;
 
@@ -232,7 +232,7 @@ static uint8_t *mem_at(SnxwInstance *inst, uint32_t addr, uint32_t offset, uint3
 }
 
 /* Loads 0x28-0x35. Returns a trap code; the value replaces the address. */
-static int do_load(SnxwInstance *inst, uint8_t op, uint32_t offset, uint64_t *slot)
+static int do_load(WasmvmInstance *inst, uint8_t op, uint32_t offset, uint64_t *slot)
 {
     static const uint8_t size[14] = {4, 8, 4, 8, 1, 1, 2, 2, 1, 1, 2, 2, 4, 4};
     unsigned k = (unsigned)(op - 0x28u);
@@ -241,7 +241,7 @@ static int do_load(SnxwInstance *inst, uint8_t op, uint32_t offset, uint64_t *sl
 
     if (p == NULL)
     {
-        return SNXW_TRAP_MEMORY_OOB;
+        return WASMVM_TRAP_MEMORY_OOB;
     }
     memcpy(&v, p, size[k]); /* little-endian host, checked in the header */
     switch (op)
@@ -254,11 +254,11 @@ static int do_load(SnxwInstance *inst, uint8_t op, uint32_t offset, uint64_t *sl
     default: break; /* unsigned and full-width loads: already zero-extended */
     }
     *slot = v;
-    return SNXW_TRAP_NONE;
+    return WASMVM_TRAP_NONE;
 }
 
 /* Stores 0x36-0x3E: value v at address addr. */
-static int do_store(SnxwInstance *inst, uint8_t op, uint32_t offset, uint32_t addr, uint64_t v)
+static int do_store(WasmvmInstance *inst, uint8_t op, uint32_t offset, uint32_t addr, uint64_t v)
 {
     static const uint8_t size[9] = {4, 8, 4, 8, 1, 2, 1, 2, 4};
     unsigned k = (unsigned)(op - 0x36u);
@@ -266,15 +266,15 @@ static int do_store(SnxwInstance *inst, uint8_t op, uint32_t offset, uint32_t ad
 
     if (p == NULL)
     {
-        return SNXW_TRAP_MEMORY_OOB;
+        return WASMVM_TRAP_MEMORY_OOB;
     }
     memcpy(p, &v, size[k]);
-    return SNXW_TRAP_NONE;
+    return WASMVM_TRAP_NONE;
 }
 
 /* memory.grow (spec 4.4.7.9): returns the old page count or -1. The
  * memory may be shared with other instances; all of them see the growth. */
-static uint32_t do_grow(SnxwMemory *mem, uint32_t n)
+static uint32_t do_grow(WasmvmMemory *mem, uint32_t n)
 {
     uint32_t old = mem->pages;
     uint64_t pages = (uint64_t)old + n;
@@ -288,20 +288,20 @@ static uint32_t do_grow(SnxwMemory *mem, uint32_t n)
     {
         return old;
     }
-    p = realloc(mem->data, (size_t)(pages * SNXW_PAGE_SIZE));
+    p = realloc(mem->data, (size_t)(pages * WASMVM_PAGE_SIZE));
     if (p == NULL)
     {
         return 0xFFFFFFFFu; /* the spec lets grow fail at any time */
     }
-    memset(p + mem->size, 0, (size_t)(pages * SNXW_PAGE_SIZE - mem->size));
+    memset(p + mem->size, 0, (size_t)(pages * WASMVM_PAGE_SIZE - mem->size));
     mem->data = p;
     mem->pages = (uint32_t)pages;
-    mem->size = pages * SNXW_PAGE_SIZE;
+    mem->size = pages * WASMVM_PAGE_SIZE;
     return old;
 }
 
 /* table.grow (spec 4.4.6.4): returns the old size or -1. */
-static uint32_t table_grow(SnxwTableInst *t, uint32_t n, uint64_t ref)
+static uint32_t table_grow(WasmvmTableInst *t, uint32_t n, uint64_t ref)
 {
     uint32_t old = t->size;
     uint64_t size = (uint64_t)old + n;
@@ -331,10 +331,10 @@ static uint32_t table_grow(SnxwTableInst *t, uint32_t n, uint64_t ref)
 }
 
 /* Move one budget unit of the bulk instruction in progress. */
-static void bulk_step(SnxwBulk *b)
+static void bulk_step(WasmvmBulk *b)
 {
-    bool mem = (b->kind == SNXW_BULK_MEM_FILL || b->kind == SNXW_BULK_MEM_COPY);
-    uint64_t k = mem ? SNXW_BULK_BYTES_PER_UNIT : SNXW_BULK_REFS_PER_UNIT;
+    bool mem = (b->kind == WASMVM_BULK_MEM_FILL || b->kind == WASMVM_BULK_MEM_COPY);
+    uint64_t k = mem ? WASMVM_BULK_BYTES_PER_UNIT : WASMVM_BULK_REFS_PER_UNIT;
     uint64_t i;
 
     if (k > b->left)
@@ -349,15 +349,15 @@ static void bulk_step(SnxwBulk *b)
     }
     switch (b->kind)
     {
-    case SNXW_BULK_MEM_FILL:
+    case WASMVM_BULK_MEM_FILL:
         memset(b->mem->data + b->d, (int)b->value, (size_t)k);
         break;
-    case SNXW_BULK_MEM_COPY:
+    case WASMVM_BULK_MEM_COPY:
         /* memmove: within one piece source and destination may overlap */
         memmove(b->mem->data + b->d,
                 (b->src_bytes != NULL) ? b->src_bytes + b->s : b->mem->data + b->s, (size_t)k);
         break;
-    case SNXW_BULK_TAB_FILL:
+    case WASMVM_BULK_TAB_FILL:
         for (i = 0; i < k; i++)
         {
             b->dt->refs[b->d + i] = b->value;
@@ -380,11 +380,11 @@ static void bulk_step(SnxwBulk *b)
  * destination lies above its source goes from the high end, so a source
  * byte is read before the copy writes over it (the result of spec 4.4.7.6
  * memory.copy and 4.4.6.10 table.copy). */
-static void bulk_start(SnxwBulk *b, uint8_t kind, uint64_t d, uint64_t s, uint64_t n)
+static void bulk_start(WasmvmBulk *b, uint8_t kind, uint64_t d, uint64_t s, uint64_t n)
 {
     b->kind = kind;
     b->left = n;
-    b->down = (kind == SNXW_BULK_MEM_COPY || kind == SNXW_BULK_TAB_COPY) && d > s;
+    b->down = (kind == WASMVM_BULK_MEM_COPY || kind == WASMVM_BULK_TAB_COPY) && d > s;
     b->d = b->down ? d + n : d;
     b->s = b->down ? s + n : s;
     if (n != 0)
@@ -395,7 +395,7 @@ static void bulk_start(SnxwBulk *b, uint8_t kind, uint64_t d, uint64_t s, uint64
 
 /* Go on with the bulk instruction in progress while budget is left.
  * Returns the budget that is left. */
-static uint64_t bulk_drain(SnxwBulk *b, uint64_t budget)
+static uint64_t bulk_drain(WasmvmBulk *b, uint64_t budget)
 {
     while (b->left != 0 && budget > 0)
     {
@@ -408,8 +408,8 @@ static uint64_t bulk_drain(SnxwBulk *b, uint64_t budget)
 /* Bulk memory 0xFC 8-11 (spec 4.4.7). Pops its operands from vs/sp.
  * `inst` is the instance whose function runs (the frame owner); `b` is the
  * bulk state of the instance whose stacks run the call. */
-static int bulk_memory(SnxwInstance *inst, SnxwBulk *b, uint32_t sub, const uint8_t *code,
-                       size_t *pc, SnxwSlot *vs, uint32_t *sp)
+static int bulk_memory(WasmvmInstance *inst, WasmvmBulk *b, uint32_t sub, const uint8_t *code,
+                       size_t *pc, WasmvmSlot *vs, uint32_t *sp)
 {
     uint32_t x = 0;
     uint64_t n;
@@ -423,7 +423,7 @@ static int bulk_memory(SnxwInstance *inst, SnxwBulk *b, uint32_t sub, const uint
     if (sub == 9) /* data.drop */
     {
         inst->data_dropped[x] = true;
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     *pc += (sub == 10) ? 2u : 1u; /* the 0x00 memory index bytes */
     n = (uint32_t)vs[--*sp].lo;
@@ -431,42 +431,42 @@ static int bulk_memory(SnxwInstance *inst, SnxwBulk *b, uint32_t sub, const uint
     d = (uint32_t)vs[--*sp].lo;
     if (sub == 8)
     {
-        const SnxwData *seg = &inst->mod->datas[x];
+        const WasmvmData *seg = &inst->mod->datas[x];
         uint64_t len = inst->data_dropped[x] ? 0u : seg->bytes.length;
 
         if (s + n > len || d + n > inst->memory->size)
         {
-            return SNXW_TRAP_MEMORY_OOB;
+            return WASMVM_TRAP_MEMORY_OOB;
         }
         b->mem = inst->memory;
         b->src_bytes = inst->mod->bytes + seg->bytes.offset;
-        bulk_start(b, SNXW_BULK_MEM_COPY, d, s, n);
-        return SNXW_TRAP_NONE;
+        bulk_start(b, WASMVM_BULK_MEM_COPY, d, s, n);
+        return WASMVM_TRAP_NONE;
     }
     if (sub == 10)
     {
         if (s + n > inst->memory->size || d + n > inst->memory->size)
         {
-            return SNXW_TRAP_MEMORY_OOB;
+            return WASMVM_TRAP_MEMORY_OOB;
         }
         b->mem = inst->memory;
         b->src_bytes = NULL;
-        bulk_start(b, SNXW_BULK_MEM_COPY, d, s, n);
-        return SNXW_TRAP_NONE;
+        bulk_start(b, WASMVM_BULK_MEM_COPY, d, s, n);
+        return WASMVM_TRAP_NONE;
     }
     if (d + n > inst->memory->size)
     {
-        return SNXW_TRAP_MEMORY_OOB;
+        return WASMVM_TRAP_MEMORY_OOB;
     }
     b->mem = inst->memory;
     b->value = s & 0xFFu;
-    bulk_start(b, SNXW_BULK_MEM_FILL, d, 0, n);
-    return SNXW_TRAP_NONE;
+    bulk_start(b, WASMVM_BULK_MEM_FILL, d, 0, n);
+    return WASMVM_TRAP_NONE;
 }
 
 /* Table instructions 0xFC 12-17 (spec 4.4.6). */
-static int bulk_table(SnxwInstance *inst, SnxwBulk *b, uint32_t sub, const uint8_t *code,
-                      size_t *pc, SnxwSlot *vs, uint32_t *sp)
+static int bulk_table(WasmvmInstance *inst, WasmvmBulk *b, uint32_t sub, const uint8_t *code,
+                      size_t *pc, WasmvmSlot *vs, uint32_t *sp)
 {
     uint32_t x = rd_u32(code, pc);
     uint32_t y = (sub == 12 || sub == 14) ? rd_u32(code, pc) : 0u;
@@ -477,12 +477,12 @@ static int bulk_table(SnxwInstance *inst, SnxwBulk *b, uint32_t sub, const uint8
     if (sub == 13) /* elem.drop */
     {
         inst->elems[x].count = 0;
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (sub == 16) /* table.size */
     {
         vs[(*sp)++].lo = inst->tables[x]->size;
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (sub == 15) /* table.grow */
     {
@@ -490,50 +490,50 @@ static int bulk_table(SnxwInstance *inst, SnxwBulk *b, uint32_t sub, const uint8
         uint64_t ref = vs[--*sp].lo;
 
         vs[(*sp)++].lo = table_grow(inst->tables[x], cnt, ref);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     n = (uint32_t)vs[--*sp].lo;
     s = vs[--*sp].lo; /* table.fill: the reference */
     d = (uint32_t)vs[--*sp].lo;
     if (sub == 17)
     {
-        SnxwTableInst *t = inst->tables[x];
+        WasmvmTableInst *t = inst->tables[x];
 
         if (d + n > t->size)
         {
-            return SNXW_TRAP_TABLE_OOB;
+            return WASMVM_TRAP_TABLE_OOB;
         }
         b->dt = t;
         b->value = s;
-        bulk_start(b, SNXW_BULK_TAB_FILL, d, 0, n);
-        return SNXW_TRAP_NONE;
+        bulk_start(b, WASMVM_BULK_TAB_FILL, d, 0, n);
+        return WASMVM_TRAP_NONE;
     }
     s = (uint32_t)s;
     if (sub == 12) /* table.init x=elem y=table */
     {
-        const SnxwElemInst *e = &inst->elems[x];
-        SnxwTableInst *t = inst->tables[y];
+        const WasmvmElemInst *e = &inst->elems[x];
+        WasmvmTableInst *t = inst->tables[y];
 
         if (s + n > e->count || d + n > t->size)
         {
-            return SNXW_TRAP_TABLE_OOB;
+            return WASMVM_TRAP_TABLE_OOB;
         }
         b->dt = t;
         b->st = NULL;
         b->se = e;
-        bulk_start(b, SNXW_BULK_TAB_COPY, d, s, n);
-        return SNXW_TRAP_NONE;
+        bulk_start(b, WASMVM_BULK_TAB_COPY, d, s, n);
+        return WASMVM_TRAP_NONE;
     }
     /* table.copy x=destination y=source */
     if (s + n > inst->tables[y]->size || d + n > inst->tables[x]->size)
     {
-        return SNXW_TRAP_TABLE_OOB;
+        return WASMVM_TRAP_TABLE_OOB;
     }
     b->dt = inst->tables[x];
     b->st = inst->tables[y];
     b->se = NULL;
-    bulk_start(b, SNXW_BULK_TAB_COPY, d, s, n);
-    return SNXW_TRAP_NONE;
+    bulk_start(b, WASMVM_BULK_TAB_COPY, d, s, n);
+    return WASMVM_TRAP_NONE;
 }
 
 /* Is opcode 0x45-0xC4 a binary operator? (spec 5.4.7 order) */
@@ -547,15 +547,15 @@ static bool is_binary(uint8_t op)
 /* Local copies of the hot state, written back by SYNC. */
 typedef struct
 {
-    SnxwInstance *cur; /* owner of the running frame: its code and storage */
-    SnxwFrame *fr;
-    const SnxwFuncMeta *fm;
-    SnxwSlot *loc;
+    WasmvmInstance *cur; /* owner of the running frame: its code and storage */
+    WasmvmFrame *fr;
+    const WasmvmFuncMeta *fm;
+    WasmvmSlot *loc;
     size_t pc;
     uint32_t sp;
 } Hot;
 
-static void hot_load(SnxwInstance *inst, Hot *h)
+static void hot_load(WasmvmInstance *inst, Hot *h)
 {
     h->fr = &inst->frames[inst->frame_top - 1];
     h->cur = h->fr->owner;
@@ -565,7 +565,7 @@ static void hot_load(SnxwInstance *inst, Hot *h)
     h->sp = inst->value_top;
 }
 
-static void hot_sync(SnxwInstance *inst, const Hot *h)
+static void hot_sync(WasmvmInstance *inst, const Hot *h)
 {
     h->fr->pc = h->pc;
     inst->value_top = h->sp;
@@ -576,10 +576,10 @@ static void hot_sync(SnxwInstance *inst, const Hot *h)
  * label of the current frame; l equal to the frame's label count means the
  * function body itself, which is a return. Returns 1 for a return.
  */
-static int do_branch(SnxwInstance *inst, Hot *h, uint32_t l)
+static int do_branch(WasmvmInstance *inst, Hot *h, uint32_t l)
 {
     uint32_t nlab = inst->label_top - h->fr->label_base;
-    const SnxwLabel *lab;
+    const WasmvmLabel *lab;
     uint32_t idx;
 
     if (l >= nlab)
@@ -589,7 +589,7 @@ static int do_branch(SnxwInstance *inst, Hot *h, uint32_t l)
     idx = inst->label_top - 1u - l;
     lab = &inst->labels[idx];
     memmove(inst->values + lab->height, inst->values + h->sp - lab->arity,
-            (size_t)lab->arity * sizeof(SnxwSlot));
+            (size_t)lab->arity * sizeof(WasmvmSlot));
     h->sp = lab->height + lab->arity;
     h->pc = lab->cont;
     inst->label_top = lab->is_loop ? idx + 1u : idx;
@@ -598,18 +598,18 @@ static int do_branch(SnxwInstance *inst, Hot *h, uint32_t l)
 
 /* Return from the current frame (spec 4.4.10 returning). Returns 1 when the
  * outermost frame returned and the call is finished. */
-static int do_return(SnxwInstance *inst, Hot *h)
+static int do_return(WasmvmInstance *inst, Hot *h)
 {
     uint32_t arity = h->fr->arity;
     uint32_t base = h->fr->locals_base;
 
-    memmove(inst->values + base, inst->values + h->sp - arity, (size_t)arity * sizeof(SnxwSlot));
+    memmove(inst->values + base, inst->values + h->sp - arity, (size_t)arity * sizeof(WasmvmSlot));
     inst->value_top = base + arity;
     inst->label_top = h->fr->label_base;
     inst->frame_top--;
     if (inst->frame_top == 0)
     {
-        inst->state = SNXW_ST_DONE;
+        inst->state = WASMVM_ST_DONE;
         inst->result_count = arity;
         return 1;
     }
@@ -617,10 +617,10 @@ static int do_return(SnxwInstance *inst, Hot *h)
     return 0;
 }
 
-static void push_label(SnxwInstance *inst, size_t cont, uint32_t height, uint32_t arity,
+static void push_label(WasmvmInstance *inst, size_t cont, uint32_t height, uint32_t arity,
                        bool is_loop)
 {
-    SnxwLabel *lab = &inst->labels[inst->label_top++];
+    WasmvmLabel *lab = &inst->labels[inst->label_top++];
 
     lab->cont = cont;
     lab->height = height;
@@ -629,26 +629,26 @@ static void push_label(SnxwInstance *inst, size_t cont, uint32_t height, uint32_
 }
 
 /* Run status for an instance state after a call or return. */
-static int status_of(const SnxwInstance *inst)
+static int status_of(const WasmvmInstance *inst)
 {
     switch (inst->state)
     {
-    case SNXW_ST_DONE:
-        return SNXW_RUN_DONE;
-    case SNXW_ST_PARKED:
-        return SNXW_RUN_PARKED;
-    case SNXW_ST_TRAP:
-        return SNXW_RUN_TRAP;
-    case SNXW_ST_IDLE:
-        return SNXW_RUN_IDLE;
+    case WASMVM_ST_DONE:
+        return WASMVM_RUN_DONE;
+    case WASMVM_ST_PARKED:
+        return WASMVM_RUN_PARKED;
+    case WASMVM_ST_TRAP:
+        return WASMVM_RUN_TRAP;
+    case WASMVM_ST_IDLE:
+        return WASMVM_RUN_IDLE;
     default:
-        return SNXW_RUN_BUDGET;
+        return WASMVM_RUN_BUDGET;
     }
 }
 
 /* Control instructions that change frames or labels. Returns -1 to go on,
- * or a SnxwRunStatus to leave the loop (state already synced). */
-static int control(SnxwInstance *inst, Hot *h, uint8_t op)
+ * or a WasmvmRunStatus to leave the loop (state already synced). */
+static int control(WasmvmInstance *inst, Hot *h, uint8_t op)
 {
     const uint8_t *code = h->cur->mod->bytes;
     size_t at = h->pc - 1u;
@@ -661,7 +661,7 @@ static int control(SnxwInstance *inst, Hot *h, uint8_t op)
     case 0x02: /* block */
     case 0x04: /* if */
     {
-        const SnxwCtl *c = find_ctl(h->fm, at);
+        const WasmvmCtl *c = find_ctl(h->fm, at);
         uint64_t cond = (op == 0x04) ? inst->values[--h->sp].lo : 1u;
 
         rd_blocktype(h->cur->mod, &h->pc, &np, &nr);
@@ -727,56 +727,56 @@ static int control(SnxwInstance *inst, Hot *h, uint8_t op)
     /* end of the function body, a branch to it, or return */
     if (do_return(inst, h) == 1)
     {
-        return SNXW_RUN_DONE;
+        return WASMVM_RUN_DONE;
     }
     return -1;
 }
 
 /* call and call_indirect (spec 4.4.8.10, 4.4.8.11). */
-static int do_call(SnxwInstance *inst, Hot *h, uint8_t op)
+static int do_call(WasmvmInstance *inst, Hot *h, uint8_t op)
 {
-    SnxwInstance *cur = h->cur;
+    WasmvmInstance *cur = h->cur;
     const uint8_t *code = cur->mod->bytes;
     uint32_t x = rd_u32(code, &h->pc);
-    SnxwInstance *owner = cur;
+    WasmvmInstance *owner = cur;
     uint32_t func = x;
     int st;
 
     if (op == 0x11)
     {
-        SnxwTableInst *t = cur->tables[rd_u32(code, &h->pc)];
-        const SnxwFuncInst *fi;
+        WasmvmTableInst *t = cur->tables[rd_u32(code, &h->pc)];
+        const WasmvmFuncInst *fi;
         uint32_t i = (uint32_t)inst->values[--h->sp].lo;
         uint64_t ref;
 
         if (i >= t->size)
         {
             hot_sync(inst, h);
-            set_trap(inst, SNXW_TRAP_TABLE_OOB);
-            return SNXW_RUN_TRAP;
+            set_trap(inst, WASMVM_TRAP_TABLE_OOB);
+            return WASMVM_RUN_TRAP;
         }
         ref = t->refs[i];
         if (ref == 0)
         {
             hot_sync(inst, h);
-            set_trap(inst, SNXW_TRAP_NULL_ELEMENT);
-            return SNXW_RUN_TRAP;
+            set_trap(inst, WASMVM_TRAP_NULL_ELEMENT);
+            return WASMVM_RUN_TRAP;
         }
         /* the reference may name a function of another instance; types
          * are compared by their contents (spec 4.4.8.11) */
-        fi = (const SnxwFuncInst *)(uintptr_t)ref;
+        fi = (const WasmvmFuncInst *)(uintptr_t)ref;
         owner = fi->owner;
         func = fi->index;
         if (!same_type(&owner->mod->types[owner->meta->func_types[func]], &cur->mod->types[x]))
         {
             hot_sync(inst, h);
-            set_trap(inst, SNXW_TRAP_INDIRECT_TYPE);
-            return SNXW_RUN_TRAP;
+            set_trap(inst, WASMVM_TRAP_INDIRECT_TYPE);
+            return WASMVM_RUN_TRAP;
         }
     }
     hot_sync(inst, h);
-    st = snxw_enter(inst, owner, func);
-    if (st != SNXW_ST_READY)
+    st = wasmvm_enter(inst, owner, func);
+    if (st != WASMVM_ST_READY)
     {
         return status_of(inst);
     }
@@ -785,58 +785,58 @@ static int do_call(SnxwInstance *inst, Hot *h, uint8_t op)
 }
 
 /* Variable, table-access, reference and memory-size instructions. */
-static int misc(SnxwInstance *inst, Hot *h, uint8_t op)
+static int misc(WasmvmInstance *inst, Hot *h, uint8_t op)
 {
-    SnxwInstance *cur = h->cur;
+    WasmvmInstance *cur = h->cur;
     const uint8_t *code = cur->mod->bytes;
-    SnxwSlot *vs = inst->values;
+    WasmvmSlot *vs = inst->values;
     uint32_t x = rd_u32(code, &h->pc);
-    SnxwTableInst *t;
+    WasmvmTableInst *t;
 
     switch (op)
     {
-    case 0x20: vs[h->sp++] = h->loc[x]; return SNXW_TRAP_NONE;
-    case 0x21: h->loc[x] = vs[--h->sp]; return SNXW_TRAP_NONE;
-    case 0x22: h->loc[x] = vs[h->sp - 1u]; return SNXW_TRAP_NONE;
-    case 0x23: vs[h->sp++] = *cur->globals[x]; return SNXW_TRAP_NONE;
-    case 0x24: *cur->globals[x] = vs[--h->sp]; return SNXW_TRAP_NONE;
+    case 0x20: vs[h->sp++] = h->loc[x]; return WASMVM_TRAP_NONE;
+    case 0x21: h->loc[x] = vs[--h->sp]; return WASMVM_TRAP_NONE;
+    case 0x22: h->loc[x] = vs[h->sp - 1u]; return WASMVM_TRAP_NONE;
+    case 0x23: vs[h->sp++] = *cur->globals[x]; return WASMVM_TRAP_NONE;
+    case 0x24: *cur->globals[x] = vs[--h->sp]; return WASMVM_TRAP_NONE;
     case 0x25: /* table.get */
         t = cur->tables[x];
         if ((uint32_t)vs[h->sp - 1u].lo >= t->size)
         {
-            return SNXW_TRAP_TABLE_OOB;
+            return WASMVM_TRAP_TABLE_OOB;
         }
         vs[h->sp - 1u].lo = t->refs[(uint32_t)vs[h->sp - 1u].lo];
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     case 0x26: /* table.set */
         t = cur->tables[x];
         h->sp -= 2u;
         if ((uint32_t)vs[h->sp].lo >= t->size)
         {
-            return SNXW_TRAP_TABLE_OOB;
+            return WASMVM_TRAP_TABLE_OOB;
         }
         t->refs[(uint32_t)vs[h->sp].lo] = vs[h->sp + 1u].lo;
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     case 0x3F: /* memory.size; x was the 0x00 memory index */
         vs[h->sp++].lo = cur->memory->pages;
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     case 0x40: /* memory.grow */
         vs[h->sp - 1u].lo = do_grow(cur->memory, (uint32_t)vs[h->sp - 1u].lo);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     case 0xD0: /* ref.null t: x was the type byte */
         vs[h->sp++].lo = 0;
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     default: /* 0xD2 ref.func x */
-        vs[h->sp++].lo = snxw_funcref_of(cur, x);
-        return SNXW_TRAP_NONE;
+        vs[h->sp++].lo = wasmvm_funcref_of(cur, x);
+        return WASMVM_TRAP_NONE;
     }
 }
 
 /* Everything that is not control flow or a call. Returns a trap code. */
-static int simple(SnxwInstance *inst, Hot *h, uint8_t op)
+static int simple(WasmvmInstance *inst, Hot *h, uint8_t op)
 {
     const uint8_t *code = h->cur->mod->bytes;
-    SnxwSlot *vs = inst->values;
+    WasmvmSlot *vs = inst->values;
     uint64_t r = 0;
     int t;
 
@@ -845,11 +845,11 @@ static int simple(SnxwInstance *inst, Hot *h, uint8_t op)
         if (is_binary(op))
         {
             h->sp--;
-            t = snxw_num_binary(op, vs[h->sp - 1u].lo, vs[h->sp].lo, &r);
+            t = wasmvm_num_binary(op, vs[h->sp - 1u].lo, vs[h->sp].lo, &r);
         }
         else
         {
-            t = snxw_num_unary(op, vs[h->sp - 1u].lo, &r);
+            t = wasmvm_num_unary(op, vs[h->sp - 1u].lo, &r);
         }
         vs[h->sp - 1u].lo = r;
         return t;
@@ -896,14 +896,14 @@ static int simple(SnxwInstance *inst, Hot *h, uint8_t op)
         }
         return 0;
     case 0xD1: vs[h->sp - 1u].lo = (vs[h->sp - 1u].lo == 0); return 0; /* ref.is_null */
-    case 0xFD: return snxw_simd(h->cur, code, &h->pc, vs, &h->sp); /* spec 4.4.3 */
+    case 0xFD: return wasmvm_simd(h->cur, code, &h->pc, vs, &h->sp); /* spec 4.4.3 */
     case 0xFC:
     {
         uint32_t sub = rd_u32(code, &h->pc);
 
         if (sub <= 7)
         {
-            t = snxw_num_unary(0x100u + sub, vs[h->sp - 1u].lo, &r);
+            t = wasmvm_num_unary(0x100u + sub, vs[h->sp - 1u].lo, &r);
             vs[h->sp - 1u].lo = r;
             return t;
         }
@@ -918,33 +918,33 @@ static int simple(SnxwInstance *inst, Hot *h, uint8_t op)
     }
 }
 
-/* Start a host function that was the target of snxw_call itself. */
-static int run_pending_host(SnxwInstance *inst)
+/* Start a host function that was the target of wasmvm_call itself. */
+static int run_pending_host(WasmvmInstance *inst)
 {
     uint32_t f = inst->pending_host;
-    const SnxwFuncType *ft = &inst->mod->types[inst->meta->func_types[f]];
+    const WasmvmFuncType *ft = &inst->mod->types[inst->meta->func_types[f]];
     int st;
 
     inst->pending_host = UINT32_MAX;
     st = enter_host(inst, inst, f, ft);
-    if (st == SNXW_ST_READY)
+    if (st == WASMVM_ST_READY)
     {
-        inst->state = SNXW_ST_DONE;
+        inst->state = WASMVM_ST_DONE;
         inst->result_count = ft->result_count;
     }
     return status_of(inst);
 }
 
-int snxw_run(SnxwInstance *inst, uint64_t budget)
+int wasmvm_run(WasmvmInstance *inst, uint64_t budget)
 {
     Hot h;
     int rc;
 
     if (inst == NULL)
     {
-        return SNXW_RUN_IDLE;
+        return WASMVM_RUN_IDLE;
     }
-    if (inst->state != SNXW_ST_READY)
+    if (inst->state != WASMVM_ST_READY)
     {
         return status_of(inst);
     }
@@ -956,10 +956,10 @@ int snxw_run(SnxwInstance *inst, uint64_t budget)
         }
         if (inst->pending_host == UINT32_MAX)
         {
-            inst->state = SNXW_ST_DONE; /* a host call that resumed was the whole call */
-            return SNXW_RUN_DONE;
+            inst->state = WASMVM_ST_DONE; /* a host call that resumed was the whole call */
+            return WASMVM_RUN_DONE;
         }
-        return SNXW_RUN_BUDGET;
+        return WASMVM_RUN_BUDGET;
     }
     hot_load(inst, &h);
     if (inst->bulk.left != 0) /* a bulk instruction paused in the middle */
@@ -967,7 +967,7 @@ int snxw_run(SnxwInstance *inst, uint64_t budget)
         budget = bulk_drain(&inst->bulk, budget);
         if (inst->bulk.left != 0)
         {
-            return SNXW_RUN_BUDGET; /* nothing in h has changed */
+            return WASMVM_RUN_BUDGET; /* nothing in h has changed */
         }
     }
     while (budget > 0)
@@ -978,8 +978,8 @@ int snxw_run(SnxwInstance *inst, uint64_t budget)
         if (op == 0x00) /* unreachable (spec 4.4.8.2) */
         {
             hot_sync(inst, &h);
-            set_trap(inst, SNXW_TRAP_UNREACHABLE);
-            return SNXW_RUN_TRAP;
+            set_trap(inst, WASMVM_TRAP_UNREACHABLE);
+            return WASMVM_RUN_TRAP;
         }
         if (op == 0x01) /* nop */
         {
@@ -989,15 +989,15 @@ int snxw_run(SnxwInstance *inst, uint64_t budget)
         {
             if (op == 0x0F)
             {
-                rc = (do_return(inst, &h) == 1) ? SNXW_RUN_DONE : -1;
+                rc = (do_return(inst, &h) == 1) ? WASMVM_RUN_DONE : -1;
             }
             else
             {
                 rc = control(inst, &h, op);
             }
-            if (rc == SNXW_RUN_DONE)
+            if (rc == WASMVM_RUN_DONE)
             {
-                return SNXW_RUN_DONE;
+                return WASMVM_RUN_DONE;
             }
             continue;
         }
@@ -1011,11 +1011,11 @@ int snxw_run(SnxwInstance *inst, uint64_t budget)
             continue;
         }
         rc = simple(inst, &h, op);
-        if (rc != SNXW_TRAP_NONE)
+        if (rc != WASMVM_TRAP_NONE)
         {
             hot_sync(inst, &h);
             set_trap(inst, rc);
-            return SNXW_RUN_TRAP;
+            return WASMVM_RUN_TRAP;
         }
         if (op == 0xFC && inst->bulk.left != 0) /* the rest of a long bulk instruction */
         {
@@ -1023,10 +1023,10 @@ int snxw_run(SnxwInstance *inst, uint64_t budget)
             if (inst->bulk.left != 0)
             {
                 hot_sync(inst, &h);
-                return SNXW_RUN_BUDGET;
+                return WASMVM_RUN_BUDGET;
             }
         }
     }
     hot_sync(inst, &h);
-    return SNXW_RUN_BUDGET;
+    return WASMVM_RUN_BUDGET;
 }

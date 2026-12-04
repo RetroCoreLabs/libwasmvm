@@ -1,7 +1,9 @@
-# Debugging programs that run on snxwasm
+# Debugging .snx programs (add-on guide)
 
-How to look inside a WebAssembly module, trace it, and step a PLANC program at source
-level - with tools that exist today - and what is not built yet.
+How to look inside a WebAssembly module, trace it, and step a PLANC .snx program at source
+level - with tools that exist today - and what is not built yet. This guide belongs to the
+.snx add-on of libwasmvm ([snx-format.md](snx-format.md)); the planned debug hooks of the
+engine are in [design.md](design.md) section 7.
 
 Everything under "What works today" was run on 2026-12-04 with the versions named. The
 example is the nd-lang tutorial program `tests/tutorial/ch01/T0102.PLNC` (five `OUTPUT`
@@ -14,11 +16,11 @@ lines). Paths are relative to the repository named; `$WASI_SDK` is the wasi-sdk 
 |---|---|---|
 | Sections, imports, exports | `wasm-objdump -h / -x` (wabt) | |
 | Disassembly with function names | `wasm-objdump -d`, `wasm2wat` | names come from the `name` section |
-| DWARF: which source line is at an address | `llvm-dwarfdump --debug-line / --lookup` (wasi-sdk) | PLANC lines appear only when built with `-g`, see 3 |
+| DWARF: which source line is at an address | `llvm-dwarfdump --debug-line / --lookup` (wasi-sdk) | PLANC lines appear only in a `SNX_DEBUG=1` build, see 3 |
 | Trace every instruction | `wasm-interp --trace` (wabt) | the door is a dummy that returns 0 |
 | Stop at a PLANC line, step, backtrace | wasmtime 25 + gdb (Windows, w64devkit gdb) | the door is a stub; see 4 |
 | Source lines in a trap backtrace | `WASMTIME_BACKTRACE_DETAILS=1 wasmtime run ...` | |
-| Step inside snxwasm itself | **not built** | the engine has no API for pc, frames, locals, value stack; see 6 |
+| Step inside libwasmvm itself | **not built** | the engine has no API for pc, frames, locals, value stack; see 6 |
 | Log of the monitor calls a `.snx` makes in sintranx | **not built** | see 5 |
 
 Not installed on the machine this was tested on, so NOT tried: lldb (Ubuntu offers lldb 14),
@@ -53,31 +55,21 @@ Octal: these tools print hex. Until an ND debugger exists (section 6), convert w
 
 ## 3. Building a PLANC program with debug information
 
-Today `tools/snx/build-snx.sh` (nd-lang) compiles with `-O2` and no `-g`. A module it builds
-has `.debug_*` sections, but they describe only wasi-libc (dlmalloc, memcpy, ...) - nothing
-of the PLANC program or libplanc. Checked with `llvm-dwarfdump --debug-info`: no compile unit
-of the program.
+`tools/snx/build-snx.sh` (nd-lang) builds with `-O2` by default. Such a module has
+`.debug_*` sections, but they describe only wasi-libc (dlmalloc, memcpy, ...) - nothing of
+the PLANC program or libplanc.
 
-`planc -g` writes a `#line` before every C line of a PLANC source line (src/be-c). The C
-compiler then puts the PLANC file and line into DWARF. The build by hand, from the nd-lang
-repository, the same steps as build-snx.sh with `-g -O0` in place of `-O2`:
+For a module to step in a debugger, set `SNX_DEBUG=1` (nd-lang commit c1d14de4, "SNX_DEBUG=1
+builds a module to step in a debugger"):
 
-    S=$WASI_SDK; R=runtime
-    CC="$S/bin/clang --target=wasm32-wasi --sysroot=$S/share/wasi-sysroot -g -O0 -DPLANC_SNX -DPLANC_REAL_IEEE -I$R"
-    mkdir -p obj
-    for s in planc_arith planc_core planc_filelib planc_fmt planc_io planc_lib planc_monlib \
-             planc_monp planc_mon_snx planc_real planc_real_in planc_real_out; do
-        $CC -c $R/$s.c -o obj/$s.o
-    done
-    BUILD/planc --emit c -g tests/tutorial/ch01/T0102.PLNC -o t.c
-    $CC -c t.c -o obj/prog.o
-    $CC -nostartfiles -Wl,--no-entry -o t.wasm obj/*.o
-    node tools/snx/run-snx.cjs t.wasm          # prints the five lines, as without -g
+    SNX_DEBUG=1 WASI_SDK=$WASI_SDK tools/snx/build-snx.sh BUILD/planc tests/tutorial/ch01/T0102.PLNC t.wasm
+    node tools/snx/run-snx.cjs t.wasm          # prints the five lines, as the default build
 
-(`BUILD/planc` is the `planc_driver` target. build-snx.sh also adds the sections
-`snx.version` and `snx.name` with `tools/snx/add-snx-sections.py`; leave that out for a
-debug build or run it after.) The DWARF line table then holds rows for `T0102.PLNC` lines
-4 to 10 next to the C lines of `t.c`. A `-g` switch in build-snx.sh is not there yet.
+It runs `planc -g` (a `#line` before every C line of a PLANC source line, src/be-c),
+compiles with `-g -O0` and keeps the DWARF, with short relative paths in it (the PLANC file
+name alone, `runtime/`, `prog.c`, `wasi-sdk/`, compile folder `.`). The DWARF line table
+then holds rows for the PLANC source lines next to the C lines of the generated program.
+`BUILD/planc` is the `planc_driver` target.
 
 ## 4. Stepping a PLANC program at source level (outside sintranx)
 
@@ -130,7 +122,7 @@ What was seen:
     #  ...
     #  5: 0x4750 - p0_MAIN ...
 
-**Trace every instruction** (wabt's own interpreter, not snxwasm):
+**Trace every instruction** (wabt's own interpreter, not libwasmvm):
 
     $WABT/wasm-interp --trace --run-all-exports --dummy-import-func t.wasm > trace.txt
 
@@ -140,21 +132,21 @@ Each line is one instruction: call depth, a position in wabt's own internal code
     called host snx.mon_call(i32:68112, i32:1508) => i32:0
 
 The example gave 442054 lines, so filter with grep. This is wabt's interpreter, so a fault
-that only snxwasm has does not show here.
+that only libwasmvm has does not show here.
 
 ## 5. Monitor calls of a `.snx` program in sintranx
 
 Today, checked in the code:
 
-- sintranx runs a `.snx` in `src/subsys/snx/snx.c`: `snxw_run` in slices; each
-  `SNXW_RUN_PARKED` is one door call, carried out on the kernel thread by ndmonlib.
+- sintranx runs a `.snx` in `src/subsys/snx/snx.c`: `wasmvm_run` in slices; each
+  `WASMVM_RUN_PARKED` is one door call, carried out on the kernel thread by ndmonlib.
 - ndmonlib can log every monitor call, its parameters and results (`mon_log_enable`,
   `mon_log_set_level`, levels up to `MON_LOG_TRACE`; include/ndmon/mon_log.h). It is OFF
   unless the host turns it on. nd500x turns it on with its shell's debug switch and its
   debugger command; **sintranx never turns it on** (no call of `mon_log_enable` in sintranx's
   own code), and snx.c prints nothing per call. So there is no switch today that shows which
   monitor call a `.snx` made and what the door got and gave back.
-- A trap is reported by name ("the program trapped: ..." from `snxw_trap_text`) but without
+- A trap is reported by name ("the program trapped: ..." from `wasmvm_trap_text`) but without
   the place.
 
 What can be done today: run the same module under `wasm-interp --dummy-import-func` or
@@ -163,17 +155,23 @@ record (`snx-format.md`, the door) from memory with a debugger. A per-call log i
 (a switch that calls `mon_log_enable` and a line per door call in snx.c: call number, W1 in
 and out, K) is a small change in sintranx, not built yet.
 
-## 6. Not built yet: debugging inside snxwasm
+## 6. Not built yet: debugging inside libwasmvm
 
-What the engine offers today (`src/include/snxw/snxw_engine.h`): `snxw_run(inst, budget)`
-runs at most `budget` instructions and stops with `SNXW_RUN_BUDGET`, so budget 1 pauses after
+What the engine offers today (`src/include/wasmvm/wasmvm_engine.h`): `wasmvm_run(inst, budget)`
+runs at most `budget` instructions and stops with `WASMVM_RUN_BUDGET`, so budget 1 pauses after
 every instruction. But between runs a host can read only linear memory
-(`snxw_instance_memory`), globals (`snxw_global_get`) and the results / trap code. The
+(`wasmvm_instance_memory`), globals (`wasmvm_global_get`) and the results / trap code. The
 program counter, the call frames, the locals and the value stack are inside
-(`snxw_engine_internal.h`, `SnxwFrame`) and no public function returns them. The engine does
-not read the `name` or `.debug_*` sections. So a program on snxwasm cannot be stepped today.
+(`wasmvm_engine_internal.h`, `WasmvmFrame`) and no public function returns them. The engine does
+not read the `name` or `.debug_*` sections. So a program on libwasmvm cannot be stepped today.
 
-The options:
+**Decided by the owner, 2026-12-04** (design.md section 7, PLAN.md section 4; not built): debug
+hooks in the engine core (inspect API, breakpoints, single-step, a "stopped" result given the
+way a host call parks; no network, threads or JSON in the core), plus two optional add-on
+libraries in this repository - a DWARF source-line reader and a DAP adapter on libdap (octal by
+default, radix selectable). sintranx's single debugger reuses them. That is option (a), then
+(b) below with the DAP and DWARF parts as libraries of this repository rather than host code.
+The options as they were weighed:
 
 **(a) A small inspection API in the engine.** Functions to read the frame count, per frame
 the function index and pc (offset in the module, the same numbering DWARF uses after taking
@@ -205,5 +203,5 @@ end beside the house DAP ones.
 octal radix) and keeps one way of debugging across the ND machines; start with the DWARF line
 table only (breakpoints and stepping by PLANC line, frames, raw memory in octal), variables
 after. Leave (c) unless a need for stock lldb appears. Until then, section 4 (wasmtime + gdb)
-is the way to step a PLANC program at source level, and the `-g` build of section 3 is the
+is the way to step a PLANC program at source level, and the `SNX_DEBUG=1` build of section 3 is the
 one change on the nd-lang side that makes all of it possible.

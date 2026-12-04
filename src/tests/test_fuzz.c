@@ -6,14 +6,14 @@
  *
  * The decoder must never crash, read past the buffer or leak, whatever the
  * input. These tests are deterministic (no random numbers) so a failure can
- * be repeated. Run them under the sanitizer build (SNXW_SANITIZE=ON) to
+ * be repeated. Run them under the sanitizer build (WASMVM_SANITIZE=ON) to
  * catch out-of-bounds reads and leaks.
  */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "snxw/snxw_module.h"
+#include "wasmvm/wasmvm_module.h"
 #include "test_modules.h"
 #include "test_util.h"
 
@@ -37,17 +37,17 @@ static void fuzz_truncations(void)
         }
         for (n = 0; n < s->size; n++)
         {
-            SnxwModule m;
+            WasmvmModule m;
             int rc;
 
             /* Copy into an exact-size heap block so a read past n is seen
              * by the address sanitizer. */
             memcpy(copy, s->bytes, n);
-            rc = snxw_module_decode(copy, n, &m, NULL);
-            snxw_module_free(&m);
+            rc = wasmvm_module_decode(copy, n, &m, NULL);
+            wasmvm_module_free(&m);
             if (n < 8)
             {
-                CHECK_EQ(rc, SNXW_ERR_TRUNCATED);
+                CHECK_EQ(rc, WASMVM_ERR_TRUNCATED);
             }
             else
             {
@@ -79,13 +79,13 @@ static void fuzz_byte_values(void)
         {
             for (v = 0; v < sizeof values; v++)
             {
-                SnxwModule m;
+                WasmvmModule m;
                 int rc;
 
                 memcpy(copy, s->bytes, s->size);
                 copy[pos] = values[v];
-                rc = snxw_module_decode(copy, s->size, &m, NULL);
-                snxw_module_free(&m);
+                rc = wasmvm_module_decode(copy, s->size, &m, NULL);
+                wasmvm_module_free(&m);
                 CHECK(rc <= 0);
             }
         }

@@ -9,11 +9,11 @@
  */
 #include "test_modules.h"
 
-static const uint8_t s_empty[] = {SNXW_TEST_HEADER};
+static const uint8_t s_empty[] = {WASMVM_TEST_HEADER};
 
 /* One of every standard section, in the required order, and a custom section. */
 static const uint8_t s_full[] = {
-    SNXW_TEST_HEADER,
+    WASMVM_TEST_HEADER,
     0x01, 0x08, 0x02, 0x60, 0x00, 0x00, 0x60, 0x01, 0x7F, 0x00, /* types: ()->(), (i32)->() */
     0x02, 0x0C, 0x01, 0x03, 'e', 'n', 'v', 0x04, 'c', 'a', 'l', 'l',
     0x00, 0x01,                                     /* import env.call, func type 1 */
@@ -32,7 +32,7 @@ static const uint8_t s_full[] = {
 
 /* Imports of every kind and the explicit-index forms of elem and data. */
 static const uint8_t s_kinds[] = {
-    SNXW_TEST_HEADER,
+    WASMVM_TEST_HEADER,
     0x01, 0x04, 0x01, 0x60, 0x00, 0x00,             /* type ()->() */
     0x02, 0x1E, 0x04,                               /* import section, 4 imports */
     0x01, 'm', 0x01, 'f', 0x00, 0x00,               /* m.f func type 0 */
@@ -47,9 +47,9 @@ static const uint8_t s_kinds[] = {
     0x0B, 0x07, 0x01, 0x02, 0x00, 0x41, 0x04, 0x0B, 0x00, /* data flag 2: mem 0 at 4, 0 bytes */
 };
 
-/* The worked example of snx-format.md section A.9, byte for byte (69 bytes). */
+/* The worked example of wasm-format.md section A.9, byte for byte (69 bytes). */
 static const uint8_t s_doc_example[] = {
-    SNXW_TEST_HEADER,
+    WASMVM_TEST_HEADER,
     0x01, 0x06, 0x01, 0x60, 0x01, 0x7F, 0x01, 0x7F, /* type 0: (i32) -> (i32) */
     0x02, 0x0C, 0x01, 0x03, 'e', 'n', 'v', 0x04, 'c', 'a', 'l', 'l',
     0x00, 0x00,                                     /* import env.call, type 0 */
@@ -59,7 +59,7 @@ static const uint8_t s_doc_example[] = {
     0x0A, 0x08, 0x01, 0x06, 0x00, 0x41, 0x10, 0x10, 0x00, 0x0B, /* i32.const 16, call 0 */
     0x0B, 0x08, 0x01, 0x00, 0x41, 0x10, 0x0B, 0x02, 'H', 'i', /* "Hi" at 16 */
 };
-_Static_assert(sizeof s_doc_example == 69, "snx-format.md A.9 says 69 bytes");
+_Static_assert(sizeof s_doc_example == 69, "wasm-format.md A.9 says 69 bytes");
 
 const SampleModule g_sample_modules[] = {
     {"empty", s_empty, sizeof s_empty},

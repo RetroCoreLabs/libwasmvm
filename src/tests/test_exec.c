@@ -6,7 +6,7 @@
  * Copyright (C) 2026 RetroCore Labs
  *
  * Almost every run goes through tsame(): the call is made once with an
- * unlimited budget and once with a budget of 1 instruction per snxw_run,
+ * unlimited budget and once with a budget of 1 instruction per wasmvm_run,
  * and both must give the same status, trap code and results. So every test
  * here is also a pause/resume test at every instruction boundary.
  */
@@ -14,7 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "snxw/snxw_engine.h"
+#include "wasmvm/wasmvm_engine.h"
 #include "test_build.h"
 #include "test_util.h"
 
@@ -22,8 +22,8 @@
 #define I64 0x7E
 #define F32 0x7D
 #define F64 0x7C
-#define DONE SNXW_RUN_DONE
-#define TRAP SNXW_RUN_TRAP
+#define DONE WASMVM_RUN_DONE
+#define TRAP WASMVM_RUN_TRAP
 
 static uint64_t g_res[8];
 static int g_trap;
@@ -163,13 +163,13 @@ static void exec_i64_numeric(void)
 
 static void exec_int_traps(void)
 {
-    TRAPS(bin(I32, I32, 0x6D, 1, 0), SNXW_TRAP_DIV_ZERO);
-    TRAPS(bin(I32, I32, 0x6E, 1, 0), SNXW_TRAP_DIV_ZERO);
-    TRAPS(bin(I32, I32, 0x6F, 1, 0), SNXW_TRAP_DIV_ZERO);
-    TRAPS(bin(I32, I32, 0x70, 1, 0), SNXW_TRAP_DIV_ZERO);
-    TRAPS(bin(I32, I32, 0x6D, 0x80000000u, 0xFFFFFFFFu), SNXW_TRAP_INT_OVERFLOW);
-    TRAPS(bin(I64, I64, 0x7F, 0x8000000000000000u, UINT64_MAX), SNXW_TRAP_INT_OVERFLOW);
-    TRAPS(bin(I64, I64, 0x82, 1, 0), SNXW_TRAP_DIV_ZERO);
+    TRAPS(bin(I32, I32, 0x6D, 1, 0), WASMVM_TRAP_DIV_ZERO);
+    TRAPS(bin(I32, I32, 0x6E, 1, 0), WASMVM_TRAP_DIV_ZERO);
+    TRAPS(bin(I32, I32, 0x6F, 1, 0), WASMVM_TRAP_DIV_ZERO);
+    TRAPS(bin(I32, I32, 0x70, 1, 0), WASMVM_TRAP_DIV_ZERO);
+    TRAPS(bin(I32, I32, 0x6D, 0x80000000u, 0xFFFFFFFFu), WASMVM_TRAP_INT_OVERFLOW);
+    TRAPS(bin(I64, I64, 0x7F, 0x8000000000000000u, UINT64_MAX), WASMVM_TRAP_INT_OVERFLOW);
+    TRAPS(bin(I64, I64, 0x82, 1, 0), WASMVM_TRAP_DIV_ZERO);
 }
 
 static void exec_float_numeric(void)
@@ -203,16 +203,16 @@ static void exec_float_numeric(void)
 
 static void exec_conversions(void)
 {
-    TRAPS(un(F32, I32, 0xA8, 0x7FC00000u), SNXW_TRAP_BAD_CONVERSION);    /* NaN */
-    TRAPS(un(F64, I32, 0xAA, tf64(2147483648.0)), SNXW_TRAP_INT_OVERFLOW);
+    TRAPS(un(F32, I32, 0xA8, 0x7FC00000u), WASMVM_TRAP_BAD_CONVERSION);    /* NaN */
+    TRAPS(un(F64, I32, 0xAA, tf64(2147483648.0)), WASMVM_TRAP_INT_OVERFLOW);
     OK_EQ(un(F64, I32, 0xAA, tf64(-2147483648.9)), 0x80000000u);
-    TRAPS(un(F64, I32, 0xAA, tf64(-2147483649.0)), SNXW_TRAP_INT_OVERFLOW);
+    TRAPS(un(F64, I32, 0xAA, tf64(-2147483649.0)), WASMVM_TRAP_INT_OVERFLOW);
     OK_EQ(un(F64, I32, 0xAB, tf64(-0.9)), 0);                           /* u: -0.9 -> 0 */
-    TRAPS(un(F64, I32, 0xAB, tf64(-1.0)), SNXW_TRAP_INT_OVERFLOW);
+    TRAPS(un(F64, I32, 0xAB, tf64(-1.0)), WASMVM_TRAP_INT_OVERFLOW);
     OK_EQ(un(F64, I32, 0xAB, tf64(4294967295.9)), 0xFFFFFFFFu);
-    TRAPS(un(F64, I64, 0xB1, tf64(18446744073709551616.0)), SNXW_TRAP_INT_OVERFLOW);
+    TRAPS(un(F64, I64, 0xB1, tf64(18446744073709551616.0)), WASMVM_TRAP_INT_OVERFLOW);
     OK_EQ(un(F64, I64, 0xB0, tf64(-9223372036854775808.0)), 0x8000000000000000u);
-    TRAPS(un(F32, I64, 0xAE, tf32(9223372036854775808.0f)), SNXW_TRAP_INT_OVERFLOW);
+    TRAPS(un(F32, I64, 0xAE, tf32(9223372036854775808.0f)), WASMVM_TRAP_INT_OVERFLOW);
     OK_EQ(fc(F32, I32, 0x00, 0x7FC00000u), 0);                         /* sat NaN -> 0 */
     OK_EQ(fc(F64, I32, 0x02, tf64(1e10)), 0x7FFFFFFFu);
     OK_EQ(fc(F64, I32, 0x02, tf64(-1e10)), 0x80000000u);
@@ -276,14 +276,14 @@ static void exec_memory(void)
     /* i32.load at 65533 reads past the end of the page */
     a = 65533;
     TRAPS(xmem(TY_I_I, TB(0x00, 0x20, 0x00, 0x28, 0x02, 0x00), NONE, NONE, &a, 1),
-          SNXW_TRAP_MEMORY_OOB);
+          WASMVM_TRAP_MEMORY_OOB);
     a = 65532;
     OK_EQ(xmem(TY_I_I, TB(0x00, 0x20, 0x00, 0x28, 0x02, 0x00), NONE, NONE, &a, 1), 0);
     /* offset 0xFFFFFFFF plus address 1 must not wrap around */
     a = 1;
     TRAPS(xmem(TY_I_I, TB(0x00, 0x20, 0x00, 0x2D, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F), NONE,
                NONE, &a, 1),
-          SNXW_TRAP_MEMORY_OOB);
+          WASMVM_TRAP_MEMORY_OOB);
     /* memory.grow 1 returns 1 (old size), grow 1 more is past max 2 -> -1 */
     a = 1;
     OK_EQ(xmem(TY_I_I, TB(0x00, 0x20, 0x00, 0x40, 0x00), NONE, NONE, &a, 1), 1);
@@ -320,7 +320,7 @@ static void exec_bulk_memory(void)
                TB(0x00, 0xFC, 0x09, 0x00, 0x41, 0x04, 0x41, 0x00, 0x41, 0x01, 0xFC, 0x08, 0x00,
                   0x00, 0x41, 0x00),
                TB(0x01, 0x01, 0x02, 'A', 'B'), TB(0x01), NULL, 0),
-          SNXW_TRAP_MEMORY_OOB);
+          WASMVM_TRAP_MEMORY_OOB);
     OK_EQ(xmem(TY_V_I,
                TB(0x00, 0xFC, 0x09, 0x00, 0x41, 0x04, 0x41, 0x00, 0x41, 0x00, 0xFC, 0x08, 0x00,
                   0x00, 0x41, 0x05),
@@ -331,7 +331,7 @@ static void exec_bulk_memory(void)
                TB(0x00, 0x41, 0x80, 0x80, 0x04, 0x41, 0x00, 0x41, 0x01, 0xFC, 0x0B, 0x00, 0x41,
                   0x00),
                NONE, NONE, NULL, 0),
-          SNXW_TRAP_MEMORY_OOB);
+          WASMVM_TRAP_MEMORY_OOB);
 }
 
 /*
@@ -366,9 +366,9 @@ static void exec_tables(void)
 
     OK_EQ(xtable(ci, 0), 11);
     OK_EQ(xtable(ci, 1), 22);
-    TRAPS(xtable(ci, 2), SNXW_TRAP_INDIRECT_TYPE); /* f3 has type 0 */
-    TRAPS(xtable(ci, 3), SNXW_TRAP_NULL_ELEMENT);
-    TRAPS(xtable(ci, 4), SNXW_TRAP_TABLE_OOB);
+    TRAPS(xtable(ci, 2), WASMVM_TRAP_INDIRECT_TYPE); /* f3 has type 0 */
+    TRAPS(xtable(ci, 3), WASMVM_TRAP_NULL_ELEMENT);
+    TRAPS(xtable(ci, 4), WASMVM_TRAP_TABLE_OOB);
     /* table.size; table.grow by arg with null returns old size 4 */
     OK_EQ(xtable(TB(0x00, 0xFC, 0x10, 0x00, 0x0B), 0), 4);
     OK_EQ(xtable(TB(0x00, 0xD0, 0x70, 0x20, 0x00, 0xFC, 0x0F, 0x00, 0x0B), 4), 4);
@@ -376,7 +376,7 @@ static void exec_tables(void)
     /* table.get 0 is not null; table.get 3 is null */
     OK_EQ(xtable(TB(0x00, 0x20, 0x00, 0x25, 0x00, 0xD1, 0x0B), 0), 0);
     OK_EQ(xtable(TB(0x00, 0x20, 0x00, 0x25, 0x00, 0xD1, 0x0B), 3), 1);
-    TRAPS(xtable(TB(0x00, 0x20, 0x00, 0x25, 0x00, 0xD1, 0x0B), 9), SNXW_TRAP_TABLE_OOB);
+    TRAPS(xtable(TB(0x00, 0x20, 0x00, 0x25, 0x00, 0xD1, 0x0B), 9), WASMVM_TRAP_TABLE_OOB);
     /* table.init 1: slots 3.. from passive (f2 f1), offset 0 length 1; call slot 3 */
     OK_EQ(xtable(TB(0x00, 0x41, 0x03, 0x41, 0x00, 0x41, 0x01, 0xFC, 0x0C, 0x01, 0x00, 0x41,
                     0x03, 0x11, 0x01, 0x00, 0x0B),
@@ -386,7 +386,7 @@ static void exec_tables(void)
     TRAPS(xtable(TB(0x00, 0xFC, 0x0D, 0x01, 0x41, 0x03, 0x41, 0x00, 0x41, 0x01, 0xFC, 0x0C,
                     0x01, 0x00, 0x41, 0x00, 0x0B),
                  0),
-          SNXW_TRAP_TABLE_OOB);
+          WASMVM_TRAP_TABLE_OOB);
     /* table.copy slot 1 -> slot 0, then call slot 0 */
     OK_EQ(xtable(TB(0x00, 0x41, 0x00, 0x41, 0x01, 0x41, 0x01, 0xFC, 0x0E, 0x00, 0x00, 0x41,
                     0x00, 0x11, 0x01, 0x00, 0x0B),
@@ -396,7 +396,7 @@ static void exec_tables(void)
     TRAPS(xtable(TB(0x00, 0x41, 0x00, 0xD0, 0x70, 0x41, 0x02, 0xFC, 0x11, 0x00, 0x41, 0x01,
                     0x11, 0x01, 0x00, 0x0B),
                  0),
-          SNXW_TRAP_NULL_ELEMENT);
+          WASMVM_TRAP_NULL_ELEMENT);
     /* table.set slot 3 = ref.func 2 (declared by the elem segment), call it */
     OK_EQ(xtable(TB(0x00, 0x41, 0x03, 0xD2, 0x02, 0x26, 0x00, 0x41, 0x03, 0x11, 0x01, 0x00,
                     0x0B),
@@ -459,7 +459,7 @@ static void exec_control(void)
              0),
           7);
     /* unreachable traps */
-    TRAPS(x1(TY_V_I, TB(0x00, 0x00, 0x0B), NULL, 0), SNXW_TRAP_UNREACHABLE);
+    TRAPS(x1(TY_V_I, TB(0x00, 0x00, 0x0B), NULL, 0), WASMVM_TRAP_UNREACHABLE);
 }
 
 static void exec_multi_value(void)
@@ -478,7 +478,7 @@ static void exec_multi_value(void)
     s.funcs = f;
     s.func_count = 2;
     OK_EQ(tsame(&s, 1, NULL, 0, g_res, &g_trap), 0xFFFFFFFFu);
-    if (CHECK_EQ(topen(&t, &s, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&t, &s, NULL, NULL), WASMVM_OK))
     {
         CHECK_EQ(tcall(t.inst, 0, NULL, 0, 1000, g_res, &n, NULL), DONE);
         CHECK_EQ(n, 2u);
@@ -498,7 +498,7 @@ static void exec_calls_and_stack(void)
     TFunc g = {1, TB(0x00, 0x10, 0x00, 0x0B)}; /* endless recursion */
     TModSpec s = {0};
     uint64_t a = 20;
-    SnxwConfig cfg;
+    WasmvmConfig cfg;
     TInst t;
 
     s.types = TB(0x01, 0x60, 0x01, 0x7E, 0x01, 0x7E);
@@ -510,16 +510,16 @@ static void exec_calls_and_stack(void)
     s.types = TB(0x02, 0x60, 0x01, 0x7E, 0x01, 0x7E, 0x60, 0x00, 0x00);
     s.funcs = &g;
     CHECK_EQ(tsame(&s, 0, NULL, 0, NULL, &g_trap), TRAP);
-    CHECK_EQ(g_trap, SNXW_TRAP_STACK_EXHAUSTED);
-    snxw_config_default(&cfg);
+    CHECK_EQ(g_trap, WASMVM_TRAP_STACK_EXHAUSTED);
+    wasmvm_config_default(&cfg);
     cfg.max_frames = 10;
-    if (CHECK_EQ(topen(&t, &s, NULL, &cfg), SNXW_OK))
+    if (CHECK_EQ(topen(&t, &s, NULL, &cfg), WASMVM_OK))
     {
         uint64_t steps = 0;
 
         CHECK_EQ(tcall(t.inst, 0, NULL, 0, 1, NULL, NULL, &steps), TRAP);
-        CHECK_EQ(snxw_trap_code(t.inst), SNXW_TRAP_STACK_EXHAUSTED);
-        /* snxw_call makes frame 1; runs 1-9 make frames 2-10; run 10 traps */
+        CHECK_EQ(wasmvm_trap_code(t.inst), WASMVM_TRAP_STACK_EXHAUSTED);
+        /* wasmvm_call makes frame 1; runs 1-9 make frames 2-10; run 10 traps */
         CHECK_EQ(steps, 10u);
         /* after a trap the instance takes a new call (spec 4.4.8: the trap
          * ends the computation, not the instance), with empty stacks */
@@ -541,16 +541,16 @@ static void exec_globals_and_start(void)
     s.funcs = f;
     s.func_count = 2;
     s.globals = TB(0x01, 0x7F, 0x01, 0x41, 0x05, 0x0B);
-    if (CHECK_EQ(topen(&t, &s, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&t, &s, NULL, NULL), WASMVM_OK))
     {
         CHECK_EQ(tcall(t.inst, 0, NULL, 0, 1000, g_res, &n, NULL), DONE);
         CHECK_EQ(g_res[0], 5u);
     }
     tclose(&t);
     s.start = TB(0x01);
-    if (CHECK_EQ(topen(&t, &s, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&t, &s, NULL, NULL), WASMVM_OK))
     {
-        CHECK_EQ(snxw_run(t.inst, 1000), DONE); /* the start function */
+        CHECK_EQ(wasmvm_run(t.inst, 1000), DONE); /* the start function */
         CHECK_EQ(tcall(t.inst, 0, NULL, 0, 1000, g_res, &n, NULL), DONE);
         CHECK_EQ(g_res[0], 42u);
     }
@@ -558,29 +558,29 @@ static void exec_globals_and_start(void)
 }
 
 /* Host functions for the tests. */
-static int host_add(void *user, SnxwInstance *inst, const uint64_t *args, uint64_t *results)
+static int host_add(void *user, WasmvmInstance *inst, const uint64_t *args, uint64_t *results)
 {
     (void)inst;
     (*(int *)user)++;
     results[0] = (uint32_t)(args[0] + args[1]);
-    return SNXW_HOST_DONE;
+    return WASMVM_HOST_DONE;
 }
 
-static int host_park(void *user, SnxwInstance *inst, const uint64_t *args, uint64_t *results)
+static int host_park(void *user, WasmvmInstance *inst, const uint64_t *args, uint64_t *results)
 {
     (void)inst;
     (void)results;
     *(uint64_t *)user = args[0];
-    return SNXW_HOST_PARK;
+    return WASMVM_HOST_PARK;
 }
 
-static int host_trap(void *user, SnxwInstance *inst, const uint64_t *args, uint64_t *results)
+static int host_trap(void *user, WasmvmInstance *inst, const uint64_t *args, uint64_t *results)
 {
     (void)user;
     (void)inst;
     (void)args;
     (void)results;
-    return SNXW_HOST_TRAP;
+    return WASMVM_HOST_TRAP;
 }
 
 static void exec_host_calls(void)
@@ -589,10 +589,10 @@ static void exec_host_calls(void)
     static const uint8_t i[1] = {I32};
     int count = 0;
     uint64_t parked_arg = 0;
-    SnxwHostFunc hf[3] = {{"env", "add", ii, 2, i, 1, host_add, &count},
+    WasmvmHostFunc hf[3] = {{"env", "add", ii, 2, i, 1, host_add, &count},
                           {"env", "wait", i, 1, i, 1, host_park, &parked_arg},
                           {"env", "boom", NULL, 0, NULL, 0, host_trap, NULL}};
-    SnxwHostTable host = {hf, 3, NULL, 0, NULL, 0};
+    WasmvmHostTable host = {hf, 3, NULL, 0, NULL, 0};
     /* imports: env.add (type 0), env.wait (type 1); f2: add(2,3) + wait(7) */
     TFunc f = {2, TB(0x00, 0x41, 0x02, 0x41, 0x03, 0x10, 0x00, 0x41, 0x07, 0x10, 0x01, 0x6A,
                      0x0B)};
@@ -611,25 +611,25 @@ static void exec_host_calls(void)
         int st;
         uint32_t n = 0;
 
-        if (CHECK_EQ(topen(&t, &s, &host, NULL), SNXW_OK) &&
-            CHECK_EQ(snxw_call(t.inst, 2, NULL, 0), SNXW_OK))
+        if (CHECK_EQ(topen(&t, &s, &host, NULL), WASMVM_OK) &&
+            CHECK_EQ(wasmvm_call(t.inst, 2, NULL, 0), WASMVM_OK))
         {
             do
             {
-                st = snxw_run(t.inst, budget);
-            } while (st == SNXW_RUN_BUDGET);
-            CHECK_EQ(st, SNXW_RUN_PARKED);
+                st = wasmvm_run(t.inst, budget);
+            } while (st == WASMVM_RUN_BUDGET);
+            CHECK_EQ(st, WASMVM_RUN_PARKED);
             CHECK_EQ(parked_arg, 7u);
-            CHECK_EQ(snxw_run(t.inst, budget), SNXW_RUN_PARKED); /* still waiting */
-            CHECK_EQ(snxw_host_resume(t.inst, &parked_arg, 2), SNXW_ERR_TYPE);
+            CHECK_EQ(wasmvm_run(t.inst, budget), WASMVM_RUN_PARKED); /* still waiting */
+            CHECK_EQ(wasmvm_host_resume(t.inst, &parked_arg, 2), WASMVM_ERR_TYPE);
             parked_arg = 100;
-            CHECK_EQ(snxw_host_resume(t.inst, &parked_arg, 1), SNXW_OK);
+            CHECK_EQ(wasmvm_host_resume(t.inst, &parked_arg, 1), WASMVM_OK);
             do
             {
-                st = snxw_run(t.inst, budget);
-            } while (st == SNXW_RUN_BUDGET);
+                st = wasmvm_run(t.inst, budget);
+            } while (st == WASMVM_RUN_BUDGET);
             CHECK_EQ(st, DONE);
-            CHECK_EQ(snxw_results(t.inst, &n)[0], 105u);
+            CHECK_EQ(wasmvm_results(t.inst, &n)[0], 105u);
             CHECK_EQ(n, 1u);
         }
         tclose(&t);
@@ -637,13 +637,13 @@ static void exec_host_calls(void)
     CHECK_EQ(count, 2);
     /* a missing import and a wrong type are refused */
     host.func_count = 1;
-    CHECK_EQ(topen(&t, &s, &host, NULL), SNXW_ERR_IMPORT);
+    CHECK_EQ(topen(&t, &s, &host, NULL), WASMVM_ERR_IMPORT);
     tclose(&t);
     hf[1].param_count = 0;
     host.func_count = 2;
-    CHECK_EQ(topen(&t, &s, &host, NULL), SNXW_ERR_IMPORT);
+    CHECK_EQ(topen(&t, &s, &host, NULL), WASMVM_ERR_IMPORT);
     tclose(&t);
-    /* a host trap ends the instance with SNXW_TRAP_HOST */
+    /* a host trap ends the instance with WASMVM_TRAP_HOST */
     {
         TFunc g = {0, TB(0x00, 0x10, 0x00, 0x0B)};
         TModSpec s2 = {0};
@@ -653,10 +653,10 @@ static void exec_host_calls(void)
         s2.funcs = &g;
         s2.func_count = 1;
         host.func_count = 3;
-        if (CHECK_EQ(topen(&t, &s2, &host, NULL), SNXW_OK))
+        if (CHECK_EQ(topen(&t, &s2, &host, NULL), WASMVM_OK))
         {
             CHECK_EQ(tcall(t.inst, 1, NULL, 0, 100, NULL, NULL, NULL), TRAP);
-            CHECK_EQ(snxw_trap_code(t.inst), SNXW_TRAP_HOST);
+            CHECK_EQ(wasmvm_trap_code(t.inst), WASMVM_TRAP_HOST);
         }
         tclose(&t);
     }
@@ -670,31 +670,31 @@ static void exec_isolation(void)
     TInst a;
     TInst b;
     uint64_t arg = 1;
-    SnxwConfig cfg;
+    WasmvmConfig cfg;
 
     s.types = TY_I_I;
     s.funcs = &f;
     s.func_count = 1;
-    if (CHECK_EQ(topen(&a, &s, NULL, NULL), SNXW_OK) &&
-        CHECK_EQ(topen(&b, &s, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&a, &s, NULL, NULL), WASMVM_OK) &&
+        CHECK_EQ(topen(&b, &s, NULL, NULL), WASMVM_OK))
     {
         CHECK_EQ(tcall(a.inst, 0, &arg, 1, 100, NULL, NULL, NULL), TRAP);
-        CHECK_EQ(snxw_call(b.inst, 0, &arg, 1), SNXW_OK);
-        CHECK_EQ(snxw_run(b.inst, 2), SNXW_RUN_BUDGET);
-        CHECK_EQ(snxw_trap_code(b.inst), SNXW_TRAP_NONE);
+        CHECK_EQ(wasmvm_call(b.inst, 0, &arg, 1), WASMVM_OK);
+        CHECK_EQ(wasmvm_run(b.inst, 2), WASMVM_RUN_BUDGET);
+        CHECK_EQ(wasmvm_trap_code(b.inst), WASMVM_TRAP_NONE);
     }
     tclose(&a);
     tclose(&b);
     /* memory larger than the host page limit is refused at instantiation */
     s.memories = TB(0x01, 0x00, 0x05);
-    snxw_config_default(&cfg);
+    wasmvm_config_default(&cfg);
     cfg.max_memory_pages = 4;
-    CHECK_EQ(topen(&a, &s, NULL, &cfg), SNXW_ERR_LIMIT);
+    CHECK_EQ(topen(&a, &s, NULL, &cfg), WASMVM_ERR_LIMIT);
     tclose(&a);
     /* an active data segment out of bounds makes instantiation trap */
     s.memories = TB(0x01, 0x00, 0x01);
     s.datas = TB(0x01, 0x00, 0x41, 0xFF, 0xFF, 0x03, 0x0B, 0x02, 'H', 'i');
-    CHECK_EQ(topen(&a, &s, NULL, NULL), SNXW_ERR_TRAP);
+    CHECK_EQ(topen(&a, &s, NULL, NULL), WASMVM_ERR_TRAP);
     tclose(&a);
 }
 
@@ -703,9 +703,9 @@ static void exec_host_globals_and_tables(void)
     static const uint8_t ii[2] = {I32, I32};
     static const uint8_t i[1] = {I32};
     int count = 0;
-    SnxwHostFunc hf[1] = {{"env", "add", ii, 2, i, 1, host_add, &count}};
-    SnxwHostGlobal hg[1] = {{"env", "base", I32, false, 40, 0}};
-    SnxwHostTable host = {hf, 1, hg, 1, NULL, 0};
+    WasmvmHostFunc hf[1] = {{"env", "add", ii, 2, i, 1, host_add, &count}};
+    WasmvmHostGlobal hg[1] = {{"env", "base", I32, false, 40, 0}};
+    WasmvmHostTable host = {hf, 1, hg, 1, NULL, 0};
     /* import env.add (func 0) and env.base (global 0, const i32);
      * global 1 = global.get 0; table holds func 0 (the host function);
      * f1: call_indirect add(global 1, 2) through table slot 0 */
@@ -727,7 +727,7 @@ static void exec_host_globals_and_tables(void)
         uint32_t nres = 0;
         uint64_t budget = (n == 0) ? 1u : 1000u;
 
-        if (CHECK_EQ(topen(&t, &s, &host, NULL), SNXW_OK))
+        if (CHECK_EQ(topen(&t, &s, &host, NULL), WASMVM_OK))
         {
             CHECK_EQ(tcall(t.inst, 1, NULL, 0, budget, g_res, &nres, NULL), DONE);
             CHECK_EQ(g_res[0], 42u);
@@ -738,11 +738,11 @@ static void exec_host_globals_and_tables(void)
     CHECK_EQ(count, 2);
     /* a host global of the wrong mutability is refused */
     hg[0].is_mutable = true;
-    CHECK_EQ(topen(&t, &s, &host, NULL), SNXW_ERR_IMPORT);
+    CHECK_EQ(topen(&t, &s, &host, NULL), WASMVM_ERR_IMPORT);
     tclose(&t);
     /* calling the host function directly as the whole call */
     hg[0].is_mutable = false;
-    if (CHECK_EQ(topen(&t, &s, &host, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&t, &s, &host, NULL), WASMVM_OK))
     {
         uint64_t args[2] = {5, 6};
 
@@ -754,7 +754,7 @@ static void exec_host_globals_and_tables(void)
 
 static void exec_start_trap(void)
 {
-    /* the start function runs under snxw_run and may trap */
+    /* the start function runs under wasmvm_run and may trap */
     TFunc f = {0, TB(0x00, 0x00, 0x0B)};
     TModSpec s = {0};
     TInst t;
@@ -763,17 +763,17 @@ static void exec_start_trap(void)
     s.funcs = &f;
     s.func_count = 1;
     s.start = TB(0x00);
-    if (CHECK_EQ(topen(&t, &s, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&t, &s, NULL, NULL), WASMVM_OK))
     {
-        CHECK_EQ(snxw_run(t.inst, 0), SNXW_RUN_BUDGET); /* budget 0 runs nothing */
-        CHECK_EQ(snxw_run(t.inst, 10), TRAP);
-        CHECK_EQ(snxw_trap_code(t.inst), SNXW_TRAP_UNREACHABLE);
-        CHECK_EQ(snxw_run(t.inst, 10), TRAP); /* the trapped call does not go on */
+        CHECK_EQ(wasmvm_run(t.inst, 0), WASMVM_RUN_BUDGET); /* budget 0 runs nothing */
+        CHECK_EQ(wasmvm_run(t.inst, 10), TRAP);
+        CHECK_EQ(wasmvm_trap_code(t.inst), WASMVM_TRAP_UNREACHABLE);
+        CHECK_EQ(wasmvm_run(t.inst, 10), TRAP); /* the trapped call does not go on */
         /* spec 4.4.8 / 4.5.5: a trap ends the computation, not the instance;
          * its store stays and a new call may be made */
-        CHECK_EQ(snxw_call(t.inst, 0, NULL, 0), SNXW_OK);
-        CHECK_EQ(snxw_run(t.inst, 10), TRAP);
-        CHECK_EQ(snxw_trap_code(t.inst), SNXW_TRAP_UNREACHABLE);
+        CHECK_EQ(wasmvm_call(t.inst, 0, NULL, 0), WASMVM_OK);
+        CHECK_EQ(wasmvm_run(t.inst, 10), TRAP);
+        CHECK_EQ(wasmvm_trap_code(t.inst), WASMVM_TRAP_UNREACHABLE);
     }
     tclose(&t);
 }
@@ -783,7 +783,7 @@ static void exec_start_trap(void)
  * budget unit per started 4096 bytes (memory) or 512 entries (table), at
  * least one. xbulk runs `spec` through tsame (unlimited against budget 1,
  * so a bulk instruction is paused and resumed between its pieces) and
- * returns the number of snxw_run calls the budget-1 run needed.
+ * returns the number of wasmvm_run calls the budget-1 run needed.
  */
 static uint64_t xbulk(const TModSpec *spec)
 {
@@ -795,7 +795,7 @@ static uint64_t xbulk(const TModSpec *spec)
     (void)tsame(spec, 0, NULL, 0, g_res, &g_trap);
     memset(&t.mod, 0, sizeof t.mod);
     t.inst = NULL;
-    if (CHECK_EQ(topen(&t, spec, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&t, spec, NULL, NULL), WASMVM_OK))
     {
         (void)tcall(t.inst, 0, NULL, 0, 1, NULL, NULL, &steps);
     }
@@ -853,7 +853,7 @@ static void exec_bulk_budget(void)
                         0x41, 0xE4, 0x20, 0x2D, 0x00, 0x00, 0x41, 0x10, 0x6C, 0x6A,
                         0x41, 0xE3, 0xE0, 0x00, 0x2D, 0x00, 0x00, 0x41, 0x80, 0x02, 0x6C, 0x6A),
                      NONE, NONE);
-    CHECK_EQ(g_trap, SNXW_TRAP_NONE);
+    CHECK_EQ(g_trap, WASMVM_TRAP_NONE);
     CHECK_EQ(g_res[0], 801u);
     /* the same with the destination below the source: copy 100 -> 0, read
      * 3995, 3996, 12187 */
@@ -912,7 +912,7 @@ static void exec_bulk_budget_table(void)
     s.tables = TB(0x01, 0x70, 0x00, 0xD0, 0x0F);  /* 2000 funcref */
     s.elems = TB(0x01, 0x03, 0x00, 0x01, 0x00); /* declares f0 for ref.func */
     full = xbulk(&s);
-    CHECK_EQ(g_trap, SNXW_TRAP_NONE);
+    CHECK_EQ(g_trap, WASMVM_TRAP_NONE);
     CHECK_EQ(g_res[0], 2u);
     f.body = (TBytes){code0, sizeof code0};
     zero = xbulk(&s);

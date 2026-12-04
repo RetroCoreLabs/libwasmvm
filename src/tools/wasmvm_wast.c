@@ -1,12 +1,12 @@
 /*
- * snxw_wast.c - runs one command list of the official WebAssembly spec test
- * suite (github.com/WebAssembly/testsuite) against snxwasm. Not part of the
+ * wasmvm_wast.c - runs one command list of the official WebAssembly spec test
+ * suite (github.com/WebAssembly/testsuite) against libwasmvm. Not part of the
  * library.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (C) 2026 RetroCore Labs
  *
- * Usage: snxw_wast [-b budget] [-v] file.json
+ * Usage: wasmvm_wast [-b budget] [-v] file.json
  *
  * The .json command list and the .wasm modules it names are written by the
  * wast2json tool of wabt from a .wast file (src/tools/run-spec.sh does that).
@@ -16,7 +16,7 @@
  *   assert_exhaustion, assert_invalid, assert_malformed, assert_unlinkable,
  *   assert_uninstantiable.
  * assert_malformed and assert_invalid of the TEXT format (module_type
- * "text") test a text-format reader; snxwasm reads only the binary format,
+ * "text") test a text-format reader; libwasmvm reads only the binary format,
  * so those are counted as "text" and listed, never as passed.
  *
  * The same counter takes one more case, by a general rule: an assert_invalid
@@ -29,8 +29,8 @@
  * passed. An assert_invalid written as "(module binary ...)" is the suite's
  * own bytes and is never covered by this rule.
  *
- * Every call runs through snxw_run with `budget` instructions per call of
- * snxw_run (default 1), so pause and resume are checked on every command.
+ * Every call runs through wasmvm_run with `budget` instructions per call of
+ * wasmvm_run (default 1), so pause and resume are checked on every command.
  *
  * Output: one line per failure, "file:line: what", then one summary line
  * "file: passed P failed F text T". Exit code 0 only when F is 0.
@@ -46,9 +46,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "snxw/snxw_engine.h"
-#include "snxw/snxw_module.h"
-#include "snxw_json.h"
+#include "wasmvm/wasmvm_engine.h"
+#include "wasmvm/wasmvm_module.h"
+#include "wasmvm_json.h"
 
 #define MAX_MODULES 512u
 #define MAX_LINKS 4096u
@@ -57,8 +57,8 @@
 typedef struct
 {
     uint8_t *bytes;
-    SnxwModule mod;
-    SnxwInstance *inst;
+    WasmvmModule mod;
+    WasmvmInstance *inst;
     char *name; /* "$name" from the script, or NULL */
 } Loaded;
 
@@ -71,11 +71,11 @@ typedef struct
     Loaded mods[MAX_MODULES];
     uint32_t mod_count;
     Loaded *current;
-    SnxwHostFunc funcs[MAX_LINKS];
+    WasmvmHostFunc funcs[MAX_LINKS];
     uint32_t func_count;
-    SnxwHostGlobal globals[MAX_LINKS];
+    WasmvmHostGlobal globals[MAX_LINKS];
     uint32_t global_count;
-    SnxwHostExport exports[MAX_LINKS];
+    WasmvmHostExport exports[MAX_LINKS];
     uint32_t export_count;
     Loaded spectest; /* the module that holds the spectest table and memory */
     char *names[MAX_LINKS]; /* owned strings behind funcs/globals */
@@ -87,25 +87,25 @@ typedef struct
     size_t source_len;
 } Runner;
 
-static const uint8_t k_i32[] = {SNXW_I32};
-static const uint8_t k_i64[] = {SNXW_I64};
-static const uint8_t k_f32[] = {SNXW_F32};
-static const uint8_t k_f64[] = {SNXW_F64};
-static const uint8_t k_i32_f32[] = {SNXW_I32, SNXW_F32};
-static const uint8_t k_f64_f64[] = {SNXW_F64, SNXW_F64};
+static const uint8_t k_i32[] = {WASMVM_I32};
+static const uint8_t k_i64[] = {WASMVM_I64};
+static const uint8_t k_f32[] = {WASMVM_F32};
+static const uint8_t k_f64[] = {WASMVM_F64};
+static const uint8_t k_i32_f32[] = {WASMVM_I32, WASMVM_F32};
+static const uint8_t k_f64_f64[] = {WASMVM_F64, WASMVM_F64};
 
-static int host_print(void *user, SnxwInstance *inst, const uint64_t *args, uint64_t *results)
+static int host_print(void *user, WasmvmInstance *inst, const uint64_t *args, uint64_t *results)
 {
     (void)user;
     (void)inst;
     (void)args;
     (void)results;
-    return SNXW_HOST_DONE;
+    return WASMVM_HOST_DONE;
 }
 
-static void fail_at(Runner *r, const SnxwJson *cmd, const char *what)
+static void fail_at(Runner *r, const WasmvmJson *cmd, const char *what)
 {
-    const SnxwJson *line = snxw_json_get(cmd, "line");
+    const WasmvmJson *line = wasmvm_json_get(cmd, "line");
 
     r->failed++;
     printf("%s:%s: %s\n", r->file, (line != NULL && line->text != NULL) ? line->text : "?",
@@ -147,7 +147,7 @@ static void add_spectest(Runner *r)
 
     for (i = 0; i < sizeof prints / sizeof prints[0]; i++)
     {
-        SnxwHostFunc *h = &r->funcs[r->func_count++];
+        WasmvmHostFunc *h = &r->funcs[r->func_count++];
 
         memset(h, 0, sizeof *h);
         h->module = "spectest";
@@ -159,28 +159,28 @@ static void add_spectest(Runner *r)
     memcpy(&f32_bits, &f32, 4);
     memcpy(&f64_bits, &f64, 8);
     r->globals[r->global_count++] =
-        (SnxwHostGlobal){"spectest", "global_i32", SNXW_I32, false, 666, 0};
+        (WasmvmHostGlobal){"spectest", "global_i32", WASMVM_I32, false, 666, 0};
     r->globals[r->global_count++] =
-        (SnxwHostGlobal){"spectest", "global_i64", SNXW_I64, false, 666, 0};
+        (WasmvmHostGlobal){"spectest", "global_i64", WASMVM_I64, false, 666, 0};
     r->globals[r->global_count++] =
-        (SnxwHostGlobal){"spectest", "global_f32", SNXW_F32, false, f32_bits, 0};
+        (WasmvmHostGlobal){"spectest", "global_f32", WASMVM_F32, false, f32_bits, 0};
     r->globals[r->global_count++] =
-        (SnxwHostGlobal){"spectest", "global_f64", SNXW_F64, false, f64_bits, 0};
+        (WasmvmHostGlobal){"spectest", "global_f64", WASMVM_F64, false, f64_bits, 0};
 }
 
-/* Run the prepared call to its end, `budget` instructions per snxw_run. */
-static int run_all(SnxwInstance *inst, uint64_t budget)
+/* Run the prepared call to its end, `budget` instructions per wasmvm_run. */
+static int run_all(WasmvmInstance *inst, uint64_t budget)
 {
     int st;
 
     do
     {
-        st = snxw_run(inst, budget);
-    } while (st == SNXW_RUN_BUDGET);
+        st = wasmvm_run(inst, budget);
+    } while (st == WASMVM_RUN_BUDGET);
     return st;
 }
 
-static char *span_str(Runner *r, const SnxwModule *m, SnxwSpan s)
+static char *span_str(Runner *r, const WasmvmModule *m, WasmvmSpan s)
 {
     char buf[1024];
     size_t n = (s.length < sizeof buf - 1u) ? s.length : sizeof buf - 1u;
@@ -192,10 +192,10 @@ static char *span_str(Runner *r, const SnxwModule *m, SnxwSpan s)
 
 /* register: every export of `ld` becomes importable under `as` (spec
  * interpreter script: "register"). An import then binds to that very
- * function, table, memory or global (SnxwHostExport). */
+ * function, table, memory or global (WasmvmHostExport). */
 static int do_register(Runner *r, Loaded *ld, const char *as)
 {
-    const SnxwModule *m = &ld->mod;
+    const WasmvmModule *m = &ld->mod;
     char *mod_name = dup_str(r, as);
     uint32_t i;
 
@@ -205,8 +205,8 @@ static int do_register(Runner *r, Loaded *ld, const char *as)
     }
     for (i = 0; i < m->export_count && r->export_count < MAX_LINKS; i++)
     {
-        const SnxwExport *ex = &m->exports[i];
-        SnxwHostExport *e = &r->exports[r->export_count++];
+        const WasmvmExport *ex = &m->exports[i];
+        WasmvmHostExport *e = &r->exports[r->export_count++];
 
         e->module = mod_name;
         e->field = span_str(r, m, ex->name);
@@ -255,9 +255,9 @@ enum
 
 /*
  * Which assert a rejection answers is read from the result code, not from
- * the function that found it: snxw_module_decode leaves instruction bytes to
+ * the function that found it: wasmvm_module_decode leaves instruction bytes to
  * the validator, so a body that cannot be decoded (spec chapter 5: the
- * module is malformed) is reported by snxw_module_validate with a decode
+ * module is malformed) is reported by wasmvm_module_validate with a decode
  * code; and the decoder already refuses a non-constant instruction in a
  * constant expression, which spec 3.3.10 makes a validation rule (invalid).
  */
@@ -265,16 +265,16 @@ static int stage_of_code(int code)
 {
     switch (code)
     {
-    case SNXW_ERR_BAD_CONST_EXPR:
-    case SNXW_ERR_INDEX:
-    case SNXW_ERR_TYPE:
-    case SNXW_ERR_INVALID:
+    case WASMVM_ERR_BAD_CONST_EXPR:
+    case WASMVM_ERR_INDEX:
+    case WASMVM_ERR_TYPE:
+    case WASMVM_ERR_INVALID:
         return STAGE_INVALID;
-    case SNXW_ERR_LIMIT:
-    case SNXW_ERR_UNSUPPORTED:
-    case SNXW_ERR_NOMEM:
-    case SNXW_ERR_ARG:
-    case SNXW_ERR_STATE:
+    case WASMVM_ERR_LIMIT:
+    case WASMVM_ERR_UNSUPPORTED:
+    case WASMVM_ERR_NOMEM:
+    case WASMVM_ERR_ARG:
+    case WASMVM_ERR_STATE:
         return STAGE_OTHER;
     default:
         return STAGE_MALFORMED;
@@ -288,7 +288,7 @@ static int load_module(Runner *r, const char *filename, Loaded *ld, int stop_aft
 {
     char path[2048];
     size_t size = 0;
-    SnxwError err;
+    WasmvmError err;
     int rc;
 
     memset(ld, 0, sizeof *ld);
@@ -299,12 +299,12 @@ static int load_module(Runner *r, const char *filename, Loaded *ld, int stop_aft
     {
         return STAGE_NO_FILE;
     }
-    rc = snxw_module_decode(ld->bytes, size, &ld->mod, &err);
-    if (rc == SNXW_OK)
+    rc = wasmvm_module_decode(ld->bytes, size, &ld->mod, &err);
+    if (rc == WASMVM_OK)
     {
-        rc = snxw_module_validate(&ld->mod, &err);
+        rc = wasmvm_module_validate(&ld->mod, &err);
     }
-    if (rc != SNXW_OK)
+    if (rc != WASMVM_OK)
     {
         *code = rc;
         return stage_of_code(rc);
@@ -314,33 +314,33 @@ static int load_module(Runner *r, const char *filename, Loaded *ld, int stop_aft
         return STAGE_READY;
     }
     {
-        SnxwHostTable host = {r->funcs,   r->func_count,   r->globals,
+        WasmvmHostTable host = {r->funcs,   r->func_count,   r->globals,
                               r->global_count, r->exports, r->export_count};
 
-        SnxwConfig cfg;
+        WasmvmConfig cfg;
 
         /* the suite grows memories and tables up to the spec limits */
-        snxw_config_default(&cfg);
+        wasmvm_config_default(&cfg);
         cfg.max_memory_pages = 65536u;
         cfg.max_table_size = UINT32_MAX;
-        rc = snxw_instance_new(&ld->mod, &host, &cfg, &ld->inst, &err);
+        rc = wasmvm_instance_new(&ld->mod, &host, &cfg, &ld->inst, &err);
     }
     *code = rc;
-    if (rc == SNXW_ERR_IMPORT || rc == SNXW_ERR_UNSUPPORTED)
+    if (rc == WASMVM_ERR_IMPORT || rc == WASMVM_ERR_UNSUPPORTED)
     {
         return STAGE_UNLINKABLE;
     }
-    if (rc == SNXW_ERR_TRAP)
+    if (rc == WASMVM_ERR_TRAP)
     {
         return STAGE_TRAPPED;
     }
-    if (rc != SNXW_OK)
+    if (rc != WASMVM_OK)
     {
         return STAGE_OTHER;
     }
-    if (ld->mod.has_start && run_all(ld->inst, r->budget) != SNXW_RUN_DONE)
+    if (ld->mod.has_start && run_all(ld->inst, r->budget) != WASMVM_RUN_DONE)
     {
-        *code = snxw_trap_code(ld->inst);
+        *code = wasmvm_trap_code(ld->inst);
         return STAGE_TRAPPED;
     }
     return STAGE_READY;
@@ -365,7 +365,7 @@ static int add_spectest_storage(Runner *r)
         0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02, 0x00, /* export section */
     };
     Loaded *ld = &r->spectest;
-    SnxwError err;
+    WasmvmError err;
 
     memset(ld, 0, sizeof *ld);
     ld->bytes = malloc(sizeof bytes);
@@ -374,9 +374,9 @@ static int add_spectest_storage(Runner *r)
         return -1;
     }
     memcpy(ld->bytes, bytes, sizeof bytes);
-    if (snxw_module_decode(ld->bytes, sizeof bytes, &ld->mod, &err) != SNXW_OK ||
-        snxw_module_validate(&ld->mod, &err) != SNXW_OK ||
-        snxw_instance_new(&ld->mod, NULL, NULL, &ld->inst, &err) != SNXW_OK)
+    if (wasmvm_module_decode(ld->bytes, sizeof bytes, &ld->mod, &err) != WASMVM_OK ||
+        wasmvm_module_validate(&ld->mod, &err) != WASMVM_OK ||
+        wasmvm_instance_new(&ld->mod, NULL, NULL, &ld->inst, &err) != WASMVM_OK)
     {
         return -1;
     }
@@ -385,8 +385,8 @@ static int add_spectest_storage(Runner *r)
 
 static void unload(Loaded *ld)
 {
-    snxw_instance_free(ld->inst);
-    snxw_module_free(&ld->mod);
+    wasmvm_instance_free(ld->inst);
+    wasmvm_module_free(&ld->mod);
     free(ld->bytes);
     free(ld->name);
     memset(ld, 0, sizeof *ld);
@@ -430,11 +430,11 @@ static Loaded *find_loaded(Runner *r, const char *name)
  * lane order); a lane written "nan:canonical" / "nan:arithmetic" sets
  * nan[lane] to 1 / 2. *lane_bits gets 8, 16, 32 or 64, *is_float whether
  * the lanes are f32/f64. Returns 0, or -1 when it cannot be read. */
-static int parse_v128(const SnxwJson *v, uint64_t *slots, int *lane_bits, int *is_float, int *nan)
+static int parse_v128(const WasmvmJson *v, uint64_t *slots, int *lane_bits, int *is_float, int *nan)
 {
-    const char *lt = snxw_json_str(v, "lane_type");
-    const SnxwJson *list = snxw_json_get(v, "value");
-    const SnxwJson *e;
+    const char *lt = wasmvm_json_str(v, "lane_type");
+    const WasmvmJson *list = wasmvm_json_get(v, "value");
+    const WasmvmJson *e;
     int bits;
     int lane = 0;
 
@@ -478,10 +478,10 @@ static int parse_v128(const SnxwJson *v, uint64_t *slots, int *lane_bits, int *i
 /* Parse one script value {"type": ..., "value": ...} into a slot.
  * Returns 0, or 1 for a NaN pattern (kind in *nan: 1 canonical, 2 arithmetic),
  * 2 for "any non-null reference", -1 when it cannot be read. */
-static int parse_value(const SnxwJson *v, uint8_t *type, uint64_t *slot, int *nan)
+static int parse_value(const WasmvmJson *v, uint8_t *type, uint64_t *slot, int *nan)
 {
-    const char *t = snxw_json_str(v, "type");
-    const char *val = snxw_json_str(v, "value");
+    const char *t = wasmvm_json_str(v, "type");
+    const char *val = wasmvm_json_str(v, "value");
 
     *nan = 0;
     *slot = 0;
@@ -492,8 +492,8 @@ static int parse_value(const SnxwJson *v, uint8_t *type, uint64_t *slot, int *na
     if (strcmp(t, "i32") == 0 || strcmp(t, "f32") == 0 || strcmp(t, "i64") == 0 ||
         strcmp(t, "f64") == 0)
     {
-        *type = (t[0] == 'i') ? ((t[1] == '3') ? SNXW_I32 : SNXW_I64)
-                              : ((t[1] == '3') ? SNXW_F32 : SNXW_F64);
+        *type = (t[0] == 'i') ? ((t[1] == '3') ? WASMVM_I32 : WASMVM_I64)
+                              : ((t[1] == '3') ? WASMVM_F32 : WASMVM_F64);
         if (val == NULL)
         {
             return -1;
@@ -508,7 +508,7 @@ static int parse_value(const SnxwJson *v, uint8_t *type, uint64_t *slot, int *na
     }
     if (strcmp(t, "funcref") == 0 || strcmp(t, "externref") == 0)
     {
-        *type = (t[0] == 'f') ? SNXW_FUNCREF : SNXW_EXTERNREF;
+        *type = (t[0] == 'f') ? WASMVM_FUNCREF : WASMVM_EXTERNREF;
         if (val == NULL)
         {
             return 2; /* any non-null reference of this type */
@@ -528,7 +528,7 @@ static int parse_value(const SnxwJson *v, uint8_t *type, uint64_t *slot, int *na
  * arithmetic NaN has the top payload bit set (any sign, any other bits). */
 static int nan_matches(uint8_t type, uint64_t slot, int kind)
 {
-    if (type == SNXW_F32)
+    if (type == WASMVM_F32)
     {
         uint32_t b = (uint32_t)slot & 0x7FFFFFFFu;
 
@@ -544,17 +544,17 @@ static int nan_matches(uint8_t type, uint64_t slot, int kind)
 
 typedef struct
 {
-    int status;      /* SNXW_RUN_*, or -1 when the action could not be done */
+    int status;      /* WASMVM_RUN_*, or -1 when the action could not be done */
     int trap;
     uint64_t results[MAX_ARGS];
     uint32_t count;
 } ActionResult;
 
-static void do_action(Runner *r, const SnxwJson *act, ActionResult *out)
+static void do_action(Runner *r, const WasmvmJson *act, ActionResult *out)
 {
-    const char *type = snxw_json_str(act, "type");
-    const SnxwJson *field = snxw_json_get(act, "field");
-    Loaded *ld = find_loaded(r, snxw_json_str(act, "module"));
+    const char *type = wasmvm_json_str(act, "type");
+    const WasmvmJson *field = wasmvm_json_get(act, "field");
+    Loaded *ld = find_loaded(r, wasmvm_json_str(act, "module"));
     uint32_t index = 0;
 
     memset(out, 0, sizeof *out);
@@ -565,30 +565,30 @@ static void do_action(Runner *r, const SnxwJson *act, ActionResult *out)
     }
     if (strcmp(type, "get") == 0)
     {
-        if (snxw_instance_find_export(ld->inst, field->text, field->text_len, SNXW_KIND_GLOBAL,
-                                      &index) == SNXW_OK &&
-            snxw_global_get(ld->inst, index, &out->results[0]) == SNXW_OK)
+        if (wasmvm_instance_find_export(ld->inst, field->text, field->text_len, WASMVM_KIND_GLOBAL,
+                                      &index) == WASMVM_OK &&
+            wasmvm_global_get(ld->inst, index, &out->results[0]) == WASMVM_OK)
         {
-            out->status = SNXW_RUN_DONE;
-            out->count = (snxw_global_type(ld->inst, index) == SNXW_V128) ? 2u : 1u;
+            out->status = WASMVM_RUN_DONE;
+            out->count = (wasmvm_global_type(ld->inst, index) == WASMVM_V128) ? 2u : 1u;
         }
         return;
     }
     if (strcmp(type, "invoke") == 0 &&
-        snxw_instance_find_export(ld->inst, field->text, field->text_len, SNXW_KIND_FUNC,
-                                  &index) == SNXW_OK)
+        wasmvm_instance_find_export(ld->inst, field->text, field->text_len, WASMVM_KIND_FUNC,
+                                  &index) == WASMVM_OK)
     {
         uint64_t args[MAX_ARGS];
         uint32_t n = 0;
-        const SnxwJson *a;
-        const SnxwJson *list = snxw_json_get(act, "args");
+        const WasmvmJson *a;
+        const WasmvmJson *list = wasmvm_json_get(act, "args");
 
         for (a = (list != NULL) ? list->child : NULL; a != NULL && n + 1u < MAX_ARGS;
              a = a->next)
         {
             uint8_t t;
             int nan;
-            const char *at = snxw_json_str(a, "type");
+            const char *at = wasmvm_json_str(a, "type");
 
             if (at != NULL && strcmp(at, "v128") == 0)
             {
@@ -600,7 +600,7 @@ static void do_action(Runner *r, const SnxwJson *act, ActionResult *out)
                 {
                     return;
                 }
-                n += 2u; /* a v128 is two slots (snxw_engine.h) */
+                n += 2u; /* a v128 is two slots (wasmvm_engine.h) */
                 continue;
             }
             if (parse_value(a, &t, &args[n++], &nan) != 0)
@@ -608,19 +608,19 @@ static void do_action(Runner *r, const SnxwJson *act, ActionResult *out)
                 return;
             }
         }
-        if (snxw_call(ld->inst, index, args, n) != SNXW_OK)
+        if (wasmvm_call(ld->inst, index, args, n) != WASMVM_OK)
         {
             return;
         }
         out->status = run_all(ld->inst, r->budget);
-        if (out->status == SNXW_RUN_DONE)
+        if (out->status == WASMVM_RUN_DONE)
         {
-            const uint64_t *res = snxw_results(ld->inst, &n);
+            const uint64_t *res = wasmvm_results(ld->inst, &n);
 
             out->count = (n < MAX_ARGS) ? n : MAX_ARGS;
             memcpy(out->results, res, (size_t)out->count * sizeof(uint64_t));
         }
-        out->trap = snxw_trap_code(ld->inst);
+        out->trap = wasmvm_trap_code(ld->inst);
     }
 }
 
@@ -633,16 +633,16 @@ static int trap_matches(int trap, const char *text)
         int trap;
         const char *text;
     } map[] = {
-        {SNXW_TRAP_UNREACHABLE, "unreachable"},
-        {SNXW_TRAP_DIV_ZERO, "integer divide by zero"},
-        {SNXW_TRAP_INT_OVERFLOW, "integer overflow"},
-        {SNXW_TRAP_BAD_CONVERSION, "invalid conversion to integer"},
-        {SNXW_TRAP_MEMORY_OOB, "out of bounds memory access"},
-        {SNXW_TRAP_TABLE_OOB, "out of bounds table access"},
-        {SNXW_TRAP_TABLE_OOB, "undefined element"},
-        {SNXW_TRAP_NULL_ELEMENT, "uninitialized element"},
-        {SNXW_TRAP_INDIRECT_TYPE, "indirect call type mismatch"},
-        {SNXW_TRAP_STACK_EXHAUSTED, "call stack exhausted"},
+        {WASMVM_TRAP_UNREACHABLE, "unreachable"},
+        {WASMVM_TRAP_DIV_ZERO, "integer divide by zero"},
+        {WASMVM_TRAP_INT_OVERFLOW, "integer overflow"},
+        {WASMVM_TRAP_BAD_CONVERSION, "invalid conversion to integer"},
+        {WASMVM_TRAP_MEMORY_OOB, "out of bounds memory access"},
+        {WASMVM_TRAP_TABLE_OOB, "out of bounds table access"},
+        {WASMVM_TRAP_TABLE_OOB, "undefined element"},
+        {WASMVM_TRAP_NULL_ELEMENT, "uninitialized element"},
+        {WASMVM_TRAP_INDIRECT_TYPE, "indirect call type mismatch"},
+        {WASMVM_TRAP_STACK_EXHAUSTED, "call stack exhausted"},
     };
     size_t i;
 
@@ -659,7 +659,7 @@ static int trap_matches(int trap, const char *text)
 
 /* Does the v128 at result slots k, k+1 match the expected value `e`,
  * lane by lane (NaN lanes by the 4.3.3 patterns)? */
-static int v128_matches(const SnxwJson *e, const ActionResult *ar, uint32_t k)
+static int v128_matches(const WasmvmJson *e, const ActionResult *ar, uint32_t k)
 {
     uint64_t want[2];
     int bits = 0;
@@ -684,7 +684,7 @@ static int v128_matches(const SnxwJson *e, const ActionResult *ar, uint32_t k)
 
         if (is_float && nan[lane] != 0)
         {
-            if (!nan_matches((bits == 32) ? SNXW_F32 : SNXW_F64, g, nan[lane]))
+            if (!nan_matches((bits == 32) ? WASMVM_F32 : WASMVM_F64, g, nan[lane]))
             {
                 return 0;
             }
@@ -697,18 +697,18 @@ static int v128_matches(const SnxwJson *e, const ActionResult *ar, uint32_t k)
     return 1;
 }
 
-static void check_return(Runner *r, const SnxwJson *cmd, const ActionResult *ar)
+static void check_return(Runner *r, const WasmvmJson *cmd, const ActionResult *ar)
 {
-    const SnxwJson *exp = snxw_json_get(cmd, "expected");
-    const SnxwJson *e;
+    const WasmvmJson *exp = wasmvm_json_get(cmd, "expected");
+    const WasmvmJson *e;
     uint32_t i = 0;
     uint32_t k = 0; /* slot position: a v128 takes two */
     char msg[256];
 
-    if (ar->status != SNXW_RUN_DONE)
+    if (ar->status != WASMVM_RUN_DONE)
     {
         (void)snprintf(msg, sizeof msg, "assert_return: status %d (%s)", ar->status,
-                       snxw_trap_text(ar->trap));
+                       wasmvm_trap_text(ar->trap));
         fail_at(r, cmd, msg);
         return;
     }
@@ -720,7 +720,7 @@ static void check_return(Runner *r, const SnxwJson *cmd, const ActionResult *ar)
         int kind;
         uint64_t got;
         int ok;
-        const char *et = snxw_json_str(e, "type");
+        const char *et = wasmvm_json_str(e, "type");
 
         if (et != NULL && strcmp(et, "v128") == 0)
         {
@@ -740,7 +740,7 @@ static void check_return(Runner *r, const SnxwJson *cmd, const ActionResult *ar)
         kind = parse_value(e, &t, &want, &nan);
         got = (k < ar->count) ? ar->results[k] : 0;
 
-        if (t == SNXW_I32 || t == SNXW_F32)
+        if (t == WASMVM_I32 || t == WASMVM_F32)
         {
             got &= 0xFFFFFFFFull;
         }
@@ -751,7 +751,7 @@ static void check_return(Runner *r, const SnxwJson *cmd, const ActionResult *ar)
         {
             (void)snprintf(msg, sizeof msg,
                            "assert_return: result %u is 0x%" PRIx64 ", expected %s", i, got,
-                           (snxw_json_str(e, "value") != NULL) ? snxw_json_str(e, "value")
+                           (wasmvm_json_str(e, "value") != NULL) ? wasmvm_json_str(e, "value")
                                                                : "non-null");
             fail_at(r, cmd, msg);
             return;
@@ -846,12 +846,12 @@ static int written_as_text(const Runner *r, long line)
     return (i + 6 <= n && memcmp(s + i, "binary", 6) == 0) ? 0 : 1;
 }
 
-static void run_command(Runner *r, const SnxwJson *cmd)
+static void run_command(Runner *r, const WasmvmJson *cmd)
 {
-    const char *type = snxw_json_str(cmd, "type");
-    const char *filename = snxw_json_str(cmd, "filename");
-    const char *module_type = snxw_json_str(cmd, "module_type");
-    const char *text = snxw_json_str(cmd, "text");
+    const char *type = wasmvm_json_str(cmd, "type");
+    const char *filename = wasmvm_json_str(cmd, "filename");
+    const char *module_type = wasmvm_json_str(cmd, "module_type");
+    const char *text = wasmvm_json_str(cmd, "text");
     char msg[512];
     ActionResult ar;
     Loaded *tmp;
@@ -866,7 +866,7 @@ static void run_command(Runner *r, const SnxwJson *cmd)
     if (strcmp(type, "module") == 0)
     {
         Loaded *ld;
-        const char *name = snxw_json_str(cmd, "name");
+        const char *name = wasmvm_json_str(cmd, "name");
 
         if (r->mod_count >= MAX_MODULES || filename == NULL)
         {
@@ -899,8 +899,8 @@ static void run_command(Runner *r, const SnxwJson *cmd)
     }
     if (strcmp(type, "register") == 0)
     {
-        Loaded *ld = find_loaded(r, snxw_json_str(cmd, "name"));
-        const char *as = snxw_json_str(cmd, "as");
+        Loaded *ld = find_loaded(r, wasmvm_json_str(cmd, "name"));
+        const char *as = wasmvm_json_str(cmd, "as");
 
         if (ld == NULL || as == NULL || do_register(r, ld, as) != 0)
         {
@@ -912,11 +912,11 @@ static void run_command(Runner *r, const SnxwJson *cmd)
     }
     if (strcmp(type, "action") == 0)
     {
-        do_action(r, snxw_json_get(cmd, "action"), &ar);
-        if (ar.status != SNXW_RUN_DONE)
+        do_action(r, wasmvm_json_get(cmd, "action"), &ar);
+        if (ar.status != WASMVM_RUN_DONE)
         {
             (void)snprintf(msg, sizeof msg, "action: status %d (%s)", ar.status,
-                           snxw_trap_text(ar.trap));
+                           wasmvm_trap_text(ar.trap));
             fail_at(r, cmd, msg);
             return;
         }
@@ -925,17 +925,17 @@ static void run_command(Runner *r, const SnxwJson *cmd)
     }
     if (strcmp(type, "assert_return") == 0)
     {
-        do_action(r, snxw_json_get(cmd, "action"), &ar);
+        do_action(r, wasmvm_json_get(cmd, "action"), &ar);
         check_return(r, cmd, &ar);
         return;
     }
     if (strcmp(type, "assert_trap") == 0 || strcmp(type, "assert_exhaustion") == 0)
     {
-        do_action(r, snxw_json_get(cmd, "action"), &ar);
-        if (ar.status != SNXW_RUN_TRAP || !trap_matches(ar.trap, text))
+        do_action(r, wasmvm_json_get(cmd, "action"), &ar);
+        if (ar.status != WASMVM_RUN_TRAP || !trap_matches(ar.trap, text))
         {
             (void)snprintf(msg, sizeof msg, "%s: status %d trap \"%s\", expected \"%s\"", type,
-                           ar.status, snxw_trap_text(ar.trap), (text != NULL) ? text : "");
+                           ar.status, wasmvm_trap_text(ar.trap), (text != NULL) ? text : "");
             fail_at(r, cmd, msg);
             return;
         }
@@ -953,7 +953,7 @@ static void run_command(Runner *r, const SnxwJson *cmd)
             if (r->verbose)
             {
                 printf("%s:%s: text format, not applicable\n", r->file,
-                       snxw_json_get(cmd, "line")->text);
+                       wasmvm_json_get(cmd, "line")->text);
             }
             return;
         }
@@ -970,13 +970,13 @@ static void run_command(Runner *r, const SnxwJson *cmd)
         stage = (filename != NULL) ? load_module(r, filename, tmp, 0, &code) : STAGE_NO_FILE;
         drop_or_keep(r, tmp);
         if (want == STAGE_INVALID && stage == STAGE_MALFORMED &&
-            written_as_text(r, strtol(snxw_json_get(cmd, "line")->text, NULL, 10)) == 1)
+            written_as_text(r, strtol(wasmvm_json_get(cmd, "line")->text, NULL, 10)) == 1)
         {
             /* the general rule in the header comment: not applicable */
             r->text++;
             printf("%s:%s: assert_invalid of a text module whose converted binary is "
                    "malformed (code %d): not applicable, counted as text\n",
-                   r->file, snxw_json_get(cmd, "line")->text, code);
+                   r->file, wasmvm_json_get(cmd, "line")->text, code);
             return;
         }
         if (stage != want)
@@ -1002,9 +1002,9 @@ int main(int argc, char **argv)
     const char *slash;
     uint8_t *src;
     size_t size = 0;
-    SnxwJson *root;
-    const SnxwJson *cmd;
-    const SnxwJson *cmds;
+    WasmvmJson *root;
+    const WasmvmJson *cmd;
+    const WasmvmJson *cmds;
     int i;
     uint32_t k;
 
@@ -1026,7 +1026,7 @@ int main(int argc, char **argv)
     }
     if (path == NULL || r.budget == 0)
     {
-        fprintf(stderr, "usage: snxw_wast [-b budget] [-v] file.json\n");
+        fprintf(stderr, "usage: wasmvm_wast [-b budget] [-v] file.json\n");
         return 2;
     }
     slash = strrchr(path, '/');
@@ -1040,24 +1040,24 @@ int main(int argc, char **argv)
         (void)snprintf(r.dir, sizeof r.dir, ".");
     }
     src = read_file(path, &size);
-    root = (src != NULL) ? snxw_json_parse((const char *)src, size) : NULL;
+    root = (src != NULL) ? wasmvm_json_parse((const char *)src, size) : NULL;
     free(src);
-    cmds = snxw_json_get(root, "commands");
+    cmds = wasmvm_json_get(root, "commands");
     if (cmds == NULL)
     {
         fprintf(stderr, "%s: cannot read the command list\n", path);
-        snxw_json_free(root);
+        wasmvm_json_free(root);
         return 2;
     }
-    if (snxw_json_str(root, "source_filename") != NULL)
+    if (wasmvm_json_str(root, "source_filename") != NULL)
     {
-        r.source = (char *)read_file(snxw_json_str(root, "source_filename"), &r.source_len);
+        r.source = (char *)read_file(wasmvm_json_str(root, "source_filename"), &r.source_len);
     }
     add_spectest(&r);
     if (add_spectest_storage(&r) != 0)
     {
         fprintf(stderr, "cannot make the spectest table and memory\n");
-        snxw_json_free(root);
+        wasmvm_json_free(root);
         return 2;
     }
     for (cmd = cmds->child; cmd != NULL; cmd = cmd->next)
@@ -1076,6 +1076,6 @@ int main(int argc, char **argv)
     {
         free(r.names[k]);
     }
-    snxw_json_free(root);
+    wasmvm_json_free(root);
     return (r.failed == 0) ? 0 : 1;
 }

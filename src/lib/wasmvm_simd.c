@@ -1,21 +1,21 @@
 /*
- * snxw_simd.c - the vector instructions, prefix 0xFD (spec 2.0 section
+ * wasmvm_simd.c - the vector instructions, prefix 0xFD (spec 2.0 section
  * 4.4.3 "Vector Instructions"; encoding 5.4.8; validation 3.3.3, done in
- * snxw_vbody.c).
+ * wasmvm_vbody.c).
  *
  * SPDX-License-Identifier: MIT
  * Copyright (C) 2026 RetroCore Labs
  *
  * Plain portable C, one lane at a time: no host SIMD intrinsics. A v128
- * sits in one value-stack slot (SnxwSlot, lo = bytes 0-7, hi = bytes
+ * sits in one value-stack slot (WasmvmSlot, lo = bytes 0-7, hi = bytes
  * 8-15). It is unpacked into a union of lane arrays; reading a union
  * member other than the one last written is defined in C11 (6.5.2.3,
  * footnote 95) and gives the same bytes, and the host is little-endian
- * (checked in snxw_engine_internal.h), so lane i of every shape is at the
+ * (checked in wasmvm_engine_internal.h), so lane i of every shape is at the
  * byte positions the spec gives (4.3.1 Representations, vectors: lanes in
  * little-endian order).
  *
- * Float lanes use the scalar operators of snxw_numeric.c lane by lane,
+ * Float lanes use the scalar operators of wasmvm_numeric.c lane by lane,
  * because the spec defines every float vector operator as the scalar
  * operator applied to each lane (4.3.3 for fadd, fmin, fnearest, ...,
  * 4.4.3 "lanewise"). So NaN results, signed zeros and rounding are the
@@ -25,7 +25,7 @@
  */
 #include <string.h>
 
-#include "snxw_engine_internal.h"
+#include "wasmvm_engine_internal.h"
 
 /* One v128, seen as any lane shape. */
 typedef union
@@ -40,7 +40,7 @@ typedef union
     int64_t i64[2];
 } V128;
 
-static V128 unpack(SnxwSlot s)
+static V128 unpack(WasmvmSlot s)
 {
     V128 v;
 
@@ -49,9 +49,9 @@ static V128 unpack(SnxwSlot s)
     return v;
 }
 
-static SnxwSlot pack(const V128 *v)
+static WasmvmSlot pack(const V128 *v)
 {
-    SnxwSlot s;
+    WasmvmSlot s;
 
     s.lo = v->u64[0];
     s.hi = v->u64[1];
@@ -99,7 +99,7 @@ static uint16_t sat_u16(int32_t x)
 
 /* ---- memory (spec 4.4.3 v128.load*, v128.store*, 4.4.7 bounds) ---- */
 
-static uint8_t *mem_at(SnxwInstance *cur, SnxwSlot addr, uint32_t offset, uint32_t size)
+static uint8_t *mem_at(WasmvmInstance *cur, WasmvmSlot addr, uint32_t offset, uint32_t size)
 {
     uint64_t ea = (uint64_t)(uint32_t)addr.lo + offset;
 
@@ -111,7 +111,7 @@ static uint8_t *mem_at(SnxwInstance *cur, SnxwSlot addr, uint32_t offset, uint32
 }
 
 /* Loads 0-10, 92, 93. The address is replaced by the vector. */
-static int simd_load(SnxwInstance *cur, uint32_t sub, uint32_t offset, SnxwSlot *top)
+static int simd_load(WasmvmInstance *cur, uint32_t sub, uint32_t offset, WasmvmSlot *top)
 {
     static const uint8_t size[11] = {16, 8, 8, 8, 8, 8, 8, 1, 2, 4, 8};
     uint32_t n = (sub == 92) ? 4u : ((sub == 93) ? 8u : size[sub]);
@@ -122,7 +122,7 @@ static int simd_load(SnxwInstance *cur, uint32_t sub, uint32_t offset, SnxwSlot 
 
     if (p == NULL)
     {
-        return SNXW_TRAP_MEMORY_OOB;
+        return WASMVM_TRAP_MEMORY_OOB;
     }
     memset(&r, 0, sizeof r);
     memset(&m, 0, sizeof m);
@@ -146,12 +146,12 @@ static int simd_load(SnxwInstance *cur, uint32_t sub, uint32_t offset, SnxwSlot 
     default: r.u64[0] = m.u64[0]; r.u64[1] = m.u64[0]; break;        /* load64_splat */
     }
     *top = pack(&r);
-    return SNXW_TRAP_NONE;
+    return WASMVM_TRAP_NONE;
 }
 
 /* load8/16/32/64_lane (84-87) and store8..64_lane (88-91). */
-static int simd_lane_mem(SnxwInstance *cur, uint32_t sub, uint32_t offset, uint8_t lane,
-                         SnxwSlot *vs, uint32_t *sp)
+static int simd_lane_mem(WasmvmInstance *cur, uint32_t sub, uint32_t offset, uint8_t lane,
+                         WasmvmSlot *vs, uint32_t *sp)
 {
     uint32_t n = 1u << ((sub - 84u) & 3u);
     V128 v = unpack(vs[*sp - 1u]);
@@ -159,18 +159,18 @@ static int simd_lane_mem(SnxwInstance *cur, uint32_t sub, uint32_t offset, uint8
 
     if (p == NULL)
     {
-        return SNXW_TRAP_MEMORY_OOB;
+        return WASMVM_TRAP_MEMORY_OOB;
     }
     if (sub <= 87)
     {
         memcpy(&v.u8[lane * n], p, n);
         *sp -= 1u;
         vs[*sp - 1u] = pack(&v);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     memcpy(p, &v.u8[lane * n], n);
     *sp -= 2u;
-    return SNXW_TRAP_NONE;
+    return WASMVM_TRAP_NONE;
 }
 
 /* ---- lanewise float operators through the scalar ones (spec 4.3.3) ---- */
@@ -184,7 +184,7 @@ static void f32_unary(uint32_t op, V128 *a)
     {
         uint64_t r = 0;
 
-        (void)snxw_num_unary(op, a->u32[i], &r);
+        (void)wasmvm_num_unary(op, a->u32[i], &r);
         a->u32[i] = (uint32_t)r;
     }
 }
@@ -197,7 +197,7 @@ static void f64_unary(uint32_t op, V128 *a)
     {
         uint64_t r = 0;
 
-        (void)snxw_num_unary(op, a->u64[i], &r);
+        (void)wasmvm_num_unary(op, a->u64[i], &r);
         a->u64[i] = r;
     }
 }
@@ -212,7 +212,7 @@ static void f32_binary(uint32_t op, V128 *a, const V128 *b, bool mask)
     {
         uint64_t r = 0;
 
-        (void)snxw_num_binary(op, a->u32[i], b->u32[i], &r);
+        (void)wasmvm_num_binary(op, a->u32[i], b->u32[i], &r);
         a->u32[i] = mask ? (uint32_t)(0u - (uint32_t)r) : (uint32_t)r;
     }
 }
@@ -225,7 +225,7 @@ static void f64_binary(uint32_t op, V128 *a, const V128 *b, bool mask)
     {
         uint64_t r = 0;
 
-        (void)snxw_num_binary(op, a->u64[i], b->u64[i], &r);
+        (void)wasmvm_num_binary(op, a->u64[i], b->u64[i], &r);
         a->u64[i] = mask ? (uint64_t)(0u - r) : r;
     }
 }
@@ -236,7 +236,7 @@ static bool f32_lt(uint32_t x, uint32_t y)
 {
     uint64_t r = 0;
 
-    (void)snxw_num_binary(0x5D, x, y, &r);
+    (void)wasmvm_num_binary(0x5D, x, y, &r);
     return r != 0;
 }
 
@@ -244,7 +244,7 @@ static bool f64_lt(uint64_t x, uint64_t y)
 {
     uint64_t r = 0;
 
-    (void)snxw_num_binary(0x63, x, y, &r);
+    (void)wasmvm_num_binary(0x63, x, y, &r);
     return r != 0;
 }
 
@@ -674,14 +674,14 @@ static void float_unary(uint32_t sub, V128 *a)
         memset(&r, 0, sizeof r);
         for (i = 0; i < 2; i++)
         {
-            (void)snxw_num_unary(0xB6, a->u64[i], &x);
+            (void)wasmvm_num_unary(0xB6, a->u64[i], &x);
             r.u32[i] = (uint32_t)x;
         }
         break;
     case 95: /* f64x2.promote_low_f32x4 */
         for (i = 0; i < 2; i++)
         {
-            (void)snxw_num_unary(0xBB, a->u32[i], &x);
+            (void)wasmvm_num_unary(0xBB, a->u32[i], &x);
             r.u64[i] = x;
         }
         break;
@@ -689,7 +689,7 @@ static void float_unary(uint32_t sub, V128 *a)
     case 249:
         for (i = 0; i < 4; i++)
         {
-            (void)snxw_num_unary(0x100u + (sub - 248u), a->u32[i], &x);
+            (void)wasmvm_num_unary(0x100u + (sub - 248u), a->u32[i], &x);
             r.u32[i] = (uint32_t)x;
         }
         break;
@@ -697,7 +697,7 @@ static void float_unary(uint32_t sub, V128 *a)
     case 251:
         for (i = 0; i < 4; i++)
         {
-            (void)snxw_num_unary(0xB2u + (sub - 250u), a->u32[i], &x);
+            (void)wasmvm_num_unary(0xB2u + (sub - 250u), a->u32[i], &x);
             r.u32[i] = (uint32_t)x;
         }
         break;
@@ -706,14 +706,14 @@ static void float_unary(uint32_t sub, V128 *a)
         memset(&r, 0, sizeof r);
         for (i = 0; i < 2; i++)
         {
-            (void)snxw_num_unary(0x102u + (sub - 252u), a->u64[i], &x);
+            (void)wasmvm_num_unary(0x102u + (sub - 252u), a->u64[i], &x);
             r.u32[i] = (uint32_t)x;
         }
         break;
     default: /* 254, 255 f64x2.convert_low_i32x4_s / _u (0xB7 / 0xB8) */
         for (i = 0; i < 2; i++)
         {
-            (void)snxw_num_unary(0xB7u + (sub - 254u), a->u32[i], &x);
+            (void)wasmvm_num_unary(0xB7u + (sub - 254u), a->u32[i], &x);
             r.u64[i] = x;
         }
         break;
@@ -814,7 +814,7 @@ static void simd_splat(uint32_t sub, uint64_t x, V128 *r)
     }
 }
 
-/* extract_lane 21-33 (odd pattern, see snxw_vbody.c) into a scalar slot. */
+/* extract_lane 21-33 (odd pattern, see wasmvm_vbody.c) into a scalar slot. */
 static uint64_t simd_extract(uint32_t sub, const V128 *a, uint8_t l)
 {
     switch (sub)
@@ -842,7 +842,7 @@ static void simd_replace(uint32_t sub, V128 *a, uint8_t l, uint64_t x)
 }
 
 /* size exemption: one dispatch over the sub-opcode groups */
-int snxw_simd(SnxwInstance *cur, const uint8_t *code, size_t *pc, SnxwSlot *vs, uint32_t *sp)
+int wasmvm_simd(WasmvmInstance *cur, const uint8_t *code, size_t *pc, WasmvmSlot *vs, uint32_t *sp)
 {
     uint32_t sub = rd_u32(code, pc);
     uint32_t offset;
@@ -860,12 +860,12 @@ int snxw_simd(SnxwInstance *cur, const uint8_t *code, size_t *pc, SnxwSlot *vs, 
 
             if (p == NULL)
             {
-                return SNXW_TRAP_MEMORY_OOB;
+                return WASMVM_TRAP_MEMORY_OOB;
             }
             a = unpack(vs[*sp - 1u]);
             memcpy(p, a.u8, 16);
             *sp -= 2u;
-            return SNXW_TRAP_NONE;
+            return WASMVM_TRAP_NONE;
         }
         if (sub >= 84 && sub <= 91)
         {
@@ -878,7 +878,7 @@ int snxw_simd(SnxwInstance *cur, const uint8_t *code, size_t *pc, SnxwSlot *vs, 
         memcpy(a.u8, code + *pc, 16);
         *pc += 16;
         vs[(*sp)++] = pack(&a);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (sub == 13) /* i8x16.shuffle: index < 16 from the first, else the second */
     {
@@ -894,13 +894,13 @@ int snxw_simd(SnxwInstance *cur, const uint8_t *code, size_t *pc, SnxwSlot *vs, 
         }
         *pc += 16;
         vs[*sp - 1u] = pack(&r);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (sub >= 15 && sub <= 20)
     {
         simd_splat(sub, vs[*sp - 1u].lo, &a);
         vs[*sp - 1u] = pack(&a);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (sub >= 21 && sub <= 34)
     {
@@ -913,22 +913,22 @@ int snxw_simd(SnxwInstance *cur, const uint8_t *code, size_t *pc, SnxwSlot *vs, 
             a = unpack(vs[*sp - 1u]);
             simd_replace(sub, &a, l, x);
             vs[*sp - 1u] = pack(&a);
-            return SNXW_TRAP_NONE;
+            return WASMVM_TRAP_NONE;
         }
         a = unpack(vs[*sp - 1u]);
         vs[*sp - 1u].lo = simd_extract(sub, &a, l);
         vs[*sp - 1u].hi = 0;
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (sub == 82) /* v128.bitselect: bits of the first where c is 1 */
     {
-        SnxwSlot c = vs[--*sp];
-        SnxwSlot y = vs[--*sp];
-        SnxwSlot *x = &vs[*sp - 1u];
+        WasmvmSlot c = vs[--*sp];
+        WasmvmSlot y = vs[--*sp];
+        WasmvmSlot *x = &vs[*sp - 1u];
 
         x->lo = (x->lo & c.lo) | (y.lo & ~c.lo);
         x->hi = (x->hi & c.hi) | (y.hi & ~c.hi);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (sub == 83 || sub == 99 || sub == 100 || sub == 131 || sub == 132 || sub == 163 ||
         sub == 164 || sub == 195 || sub == 196)
@@ -936,7 +936,7 @@ int snxw_simd(SnxwInstance *cur, const uint8_t *code, size_t *pc, SnxwSlot *vs, 
         a = unpack(vs[*sp - 1u]);
         vs[*sp - 1u].lo = simd_test(sub, &a);
         vs[*sp - 1u].hi = 0;
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (sub == 107 || sub == 108 || sub == 109 || sub == 139 || sub == 140 || sub == 141 ||
         sub == 171 || sub == 172 || sub == 173 || sub == 203 || sub == 204 || sub == 205)
@@ -946,7 +946,7 @@ int snxw_simd(SnxwInstance *cur, const uint8_t *code, size_t *pc, SnxwSlot *vs, 
         a = unpack(vs[*sp - 1u]);
         simd_shift(sub, &a, n);
         vs[*sp - 1u] = pack(&a);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (sub == 77 || (sub >= 94 && sub <= 98) || (sub >= 103 && sub <= 106) || sub == 116 ||
         sub == 117 || sub == 122 || (sub >= 124 && sub <= 129) || (sub >= 135 && sub <= 138) ||
@@ -957,12 +957,12 @@ int snxw_simd(SnxwInstance *cur, const uint8_t *code, size_t *pc, SnxwSlot *vs, 
         a = unpack(vs[*sp - 1u]);
         simd_unary(sub, &a);
         vs[*sp - 1u] = pack(&a);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     /* everything left is [v128 v128] -> [v128] (validated) */
     b = unpack(vs[--*sp]);
     a = unpack(vs[*sp - 1u]);
     simd_binary(sub, &a, &b);
     vs[*sp - 1u] = pack(&a);
-    return SNXW_TRAP_NONE;
+    return WASMVM_TRAP_NONE;
 }

@@ -1,19 +1,19 @@
 /*
- * snxw_json.c - a small JSON reader (RFC 8259) for the spec-suite runner.
+ * wasmvm_json.c - a small JSON reader (RFC 8259) for the spec-suite runner.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (C) 2026 RetroCore Labs
  *
- * Recursive descent; nesting is limited to SNXW_JSON_MAX_DEPTH so a hostile
+ * Recursive descent; nesting is limited to WASMVM_JSON_MAX_DEPTH so a hostile
  * file cannot use up the C stack.
  */
-#include "snxw_json.h"
+#include "wasmvm_json.h"
 
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define SNXW_JSON_MAX_DEPTH 64
+#define WASMVM_JSON_MAX_DEPTH 64
 
 typedef struct
 {
@@ -168,11 +168,11 @@ static int read_string(JsonReader *r, char **out, size_t *out_len)
     return 0;
 }
 
-static SnxwJson *read_value(JsonReader *r, int depth);
+static WasmvmJson *read_value(JsonReader *r, int depth);
 
-static SnxwJson *new_node(SnxwJsonKind kind)
+static WasmvmJson *new_node(WasmvmJsonKind kind)
 {
-    SnxwJson *j = calloc(1, sizeof *j);
+    WasmvmJson *j = calloc(1, sizeof *j);
 
     if (j != NULL)
     {
@@ -182,9 +182,9 @@ static SnxwJson *new_node(SnxwJsonKind kind)
 }
 
 /* Read the items of an array or object; r->pos is after the opening bracket. */
-static int read_items(JsonReader *r, SnxwJson *parent, char close, int depth)
+static int read_items(JsonReader *r, WasmvmJson *parent, char close, int depth)
 {
-    SnxwJson **tail = &parent->child;
+    WasmvmJson **tail = &parent->child;
 
     skip_ws(r);
     if (r->pos < r->len && r->s[r->pos] == close)
@@ -196,7 +196,7 @@ static int read_items(JsonReader *r, SnxwJson *parent, char close, int depth)
     {
         char *key = NULL;
         size_t key_len = 0;
-        SnxwJson *v;
+        WasmvmJson *v;
 
         skip_ws(r);
         if (close == '}')
@@ -241,39 +241,39 @@ static int read_items(JsonReader *r, SnxwJson *parent, char close, int depth)
     }
 }
 
-static SnxwJson *read_value(JsonReader *r, int depth)
+static WasmvmJson *read_value(JsonReader *r, int depth)
 {
-    SnxwJson *j = NULL;
+    WasmvmJson *j = NULL;
     char c;
 
     skip_ws(r);
-    if (r->pos >= r->len || depth > SNXW_JSON_MAX_DEPTH)
+    if (r->pos >= r->len || depth > WASMVM_JSON_MAX_DEPTH)
     {
         return NULL;
     }
     c = r->s[r->pos];
     if (c == '{' || c == '[')
     {
-        j = new_node((c == '{') ? SNXW_JSON_OBJECT : SNXW_JSON_ARRAY);
+        j = new_node((c == '{') ? WASMVM_JSON_OBJECT : WASMVM_JSON_ARRAY);
         r->pos++;
         if (j != NULL && read_items(r, j, (c == '{') ? '}' : ']', depth) != 0)
         {
-            snxw_json_free(j);
+            wasmvm_json_free(j);
             j = NULL;
         }
     }
     else if (c == '"')
     {
-        j = new_node(SNXW_JSON_STRING);
+        j = new_node(WASMVM_JSON_STRING);
         if (j != NULL && read_string(r, &j->text, &j->text_len) != 0)
         {
-            snxw_json_free(j);
+            wasmvm_json_free(j);
             j = NULL;
         }
     }
     else if (r->pos + 4 <= r->len && memcmp(r->s + r->pos, "true", 4) == 0)
     {
-        j = new_node(SNXW_JSON_BOOL);
+        j = new_node(WASMVM_JSON_BOOL);
         r->pos += 4;
         if (j != NULL)
         {
@@ -282,12 +282,12 @@ static SnxwJson *read_value(JsonReader *r, int depth)
     }
     else if (r->pos + 5 <= r->len && memcmp(r->s + r->pos, "false", 5) == 0)
     {
-        j = new_node(SNXW_JSON_BOOL);
+        j = new_node(WASMVM_JSON_BOOL);
         r->pos += 5;
     }
     else if (r->pos + 4 <= r->len && memcmp(r->s + r->pos, "null", 4) == 0)
     {
-        j = new_node(SNXW_JSON_NULL);
+        j = new_node(WASMVM_JSON_NULL);
         r->pos += 4;
     }
     else
@@ -302,14 +302,14 @@ static SnxwJson *read_value(JsonReader *r, int depth)
         {
             return NULL;
         }
-        j = new_node(SNXW_JSON_NUMBER);
+        j = new_node(WASMVM_JSON_NUMBER);
         if (j != NULL)
         {
             j->text_len = r->pos - start;
             j->text = malloc(j->text_len + 1u);
             if (j->text == NULL)
             {
-                snxw_json_free(j);
+                wasmvm_json_free(j);
                 return NULL;
             }
             memcpy(j->text, r->s + start, j->text_len);
@@ -319,10 +319,10 @@ static SnxwJson *read_value(JsonReader *r, int depth)
     return j;
 }
 
-SnxwJson *snxw_json_parse(const char *src, size_t len)
+WasmvmJson *wasmvm_json_parse(const char *src, size_t len)
 {
     JsonReader r = {src, 0, len};
-    SnxwJson *j;
+    WasmvmJson *j;
 
     if (src == NULL)
     {
@@ -332,19 +332,19 @@ SnxwJson *snxw_json_parse(const char *src, size_t len)
     skip_ws(&r);
     if (j != NULL && r.pos != r.len)
     {
-        snxw_json_free(j);
+        wasmvm_json_free(j);
         return NULL;
     }
     return j;
 }
 
-void snxw_json_free(SnxwJson *j)
+void wasmvm_json_free(WasmvmJson *j)
 {
     while (j != NULL)
     {
-        SnxwJson *next = j->next;
+        WasmvmJson *next = j->next;
 
-        snxw_json_free(j->child);
+        wasmvm_json_free(j->child);
         free(j->key);
         free(j->text);
         free(j);
@@ -352,11 +352,11 @@ void snxw_json_free(SnxwJson *j)
     }
 }
 
-const SnxwJson *snxw_json_get(const SnxwJson *obj, const char *key)
+const WasmvmJson *wasmvm_json_get(const WasmvmJson *obj, const char *key)
 {
-    const SnxwJson *c;
+    const WasmvmJson *c;
 
-    if (obj == NULL || obj->kind != SNXW_JSON_OBJECT)
+    if (obj == NULL || obj->kind != WASMVM_JSON_OBJECT)
     {
         return NULL;
     }
@@ -370,9 +370,9 @@ const SnxwJson *snxw_json_get(const SnxwJson *obj, const char *key)
     return NULL;
 }
 
-const char *snxw_json_str(const SnxwJson *obj, const char *key)
+const char *wasmvm_json_str(const WasmvmJson *obj, const char *key)
 {
-    const SnxwJson *v = snxw_json_get(obj, key);
+    const WasmvmJson *v = wasmvm_json_get(obj, key);
 
-    return (v != NULL && v->kind == SNXW_JSON_STRING) ? v->text : NULL;
+    return (v != NULL && v->kind == WASMVM_JSON_STRING) ? v->text : NULL;
 }

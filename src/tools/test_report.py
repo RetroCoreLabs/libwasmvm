@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_report.py - the snxwasm test report, made from a CI run's own output.
+"""test_report.py - the libwasmvm test report, made from a CI run's own output.
 
 SPDX-License-Identifier: MIT
 Copyright (C) 2026 RetroCore Labs
@@ -8,13 +8,13 @@ Usage:
   test_report.py --unit UNIT.txt --spec-dir WORK --commit SHA --date DATE
                  [--md OUT.md] [--json OUT.json] [--badges DIR]
 
-  UNIT.txt   the output of `snxw_unit_tests --results`: one "PASS name" or
+  UNIT.txt   the output of `wasmvm_unit_tests --results`: one "PASS name" or
              "FAIL name" line per test, then the total line
              "N tests, F failed; C checks, X failed".
   WORK       the work folder of src/tools/run-spec.sh: for each spec file
              NAME.wast it holds NAME.json (converted by wast2json),
              NAME.w2j.txt (the converter's messages) and NAME.out.txt (the
-             output of `snxw_wast -v NAME.json`).
+             output of `wasmvm_wast -v NAME.json`).
 
 DIR gets the shields.io endpoint badges spec.json, spec-files.json,
 not-applicable.json and unit.json, made from the same numbers (the README
@@ -24,11 +24,11 @@ Nothing in the report is typed by hand: every number comes from those files.
 
 Every command the runner counts as "text" (not applicable) is printed by it
 on a line of its own, and each such line names one of two general rules
-(the header comment of src/tools/snxw_wast.c):
+(the header comment of src/tools/wasmvm_wast.c):
 
   text-format                 assert_malformed / assert_invalid of a TEXT
                               module: a test of a text-format reader;
-                              snxwasm reads only the binary format.
+                              libwasmvm reads only the binary format.
   converted-binary-malformed  assert_invalid of a module written as text in
                               the .wast whose binary, made by the converter
                               and not by the suite, breaks a binary-format
@@ -49,7 +49,7 @@ import sys
 
 RULES = {
     "text-format": "assert_malformed / assert_invalid of a text-format module: it tests a "
-                   "text-format reader, and snxwasm reads only the binary format",
+                   "text-format reader, and libwasmvm reads only the binary format",
     "converted-binary-malformed": "assert_invalid of a module written as text in the .wast "
                                   "whose converted binary (made by wast2json, not by the "
                                   "suite) breaks a binary-format rule, so it cannot test "
@@ -67,7 +67,7 @@ class ReportError(Exception):
 
 
 def parse_unit(lines):
-    """Return ([(name, PASS|FAIL), ...], total line) from snxw_unit_tests --results."""
+    """Return ([(name, PASS|FAIL), ...], total line) from wasmvm_unit_tests --results."""
     tests = []
     total = None
     for line in lines:
@@ -250,7 +250,7 @@ def markdown(rep):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description="Make the snxwasm test report.")
+    ap = argparse.ArgumentParser(description="Make the libwasmvm test report.")
     ap.add_argument("--unit", required=True)
     ap.add_argument("--spec-dir", required=True)
     ap.add_argument("--commit", required=True)

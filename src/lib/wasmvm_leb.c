@@ -1,5 +1,5 @@
 /*
- * snxw_leb.c - bounded byte reader with LEB128 numbers.
+ * wasmvm_leb.c - bounded byte reader with LEB128 numbers.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (C) 2026 RetroCore Labs
@@ -12,37 +12,37 @@
  * read. In the last allowed byte the bits at positions >= N-1 must all be
  * equal (all 0 or all 1), so the number fits N bits.
  */
-#include "snxw/snxw_leb.h"
+#include "wasmvm/wasmvm_leb.h"
 
-#include "snxw/snxw_module.h"
+#include "wasmvm/wasmvm_module.h"
 
-int snxw_leb_byte(SnxwReader *r, uint8_t *out)
+int wasmvm_leb_byte(WasmvmReader *r, uint8_t *out)
 {
     if (r->pos >= r->end)
     {
-        return SNXW_ERR_TRUNCATED;
+        return WASMVM_ERR_TRUNCATED;
     }
     *out = r->base[r->pos];
     r->pos++;
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
-int snxw_leb_skip(SnxwReader *r, size_t n)
+int wasmvm_leb_skip(WasmvmReader *r, size_t n)
 {
     /* Written as a subtraction so a huge n cannot wrap pos around. */
     if (n > r->end - r->pos)
     {
-        return SNXW_ERR_TRUNCATED;
+        return WASMVM_ERR_TRUNCATED;
     }
     r->pos += n;
-    return SNXW_OK;
+    return WASMVM_OK;
 }
 
 /*
  * Read an unsigned LEB128 number of `bits` bits (1..64) into *out.
  * Common code for the unsigned readers.
  */
-static int leb_read_unsigned(SnxwReader *r, unsigned bits, uint64_t *out)
+static int leb_read_unsigned(WasmvmReader *r, unsigned bits, uint64_t *out)
 {
     const unsigned max_bytes = (bits + 6u) / 7u;
     size_t p = r->pos;
@@ -57,7 +57,7 @@ static int leb_read_unsigned(SnxwReader *r, unsigned bits, uint64_t *out)
         if (p >= r->end)
         {
             r->pos = p;
-            return SNXW_ERR_TRUNCATED;
+            return WASMVM_ERR_TRUNCATED;
         }
         b = r->base[p];
         if (i == max_bytes - 1u)
@@ -70,12 +70,12 @@ static int leb_read_unsigned(SnxwReader *r, unsigned bits, uint64_t *out)
             if ((b & 0x80u) != 0)
             {
                 r->pos = p;
-                return SNXW_ERR_LEB_TOO_LONG;
+                return WASMVM_ERR_LEB_TOO_LONG;
             }
             if ((b & unused_mask) != 0)
             {
                 r->pos = p;
-                return SNXW_ERR_LEB_RANGE;
+                return WASMVM_ERR_LEB_RANGE;
             }
         }
         value |= (uint64_t)(b & 0x7Fu) << shift;
@@ -84,18 +84,18 @@ static int leb_read_unsigned(SnxwReader *r, unsigned bits, uint64_t *out)
         {
             r->pos = p;
             *out = value;
-            return SNXW_OK;
+            return WASMVM_OK;
         }
     }
     /* Not reached: the last byte either returned or was refused above. */
     r->pos = p;
-    return SNXW_ERR_LEB_TOO_LONG;
+    return WASMVM_ERR_LEB_TOO_LONG;
 }
 
 /*
  * Read a signed LEB128 number of `bits` bits (1..64) into *out.
  */
-static int leb_read_signed(SnxwReader *r, unsigned bits, int64_t *out)
+static int leb_read_signed(WasmvmReader *r, unsigned bits, int64_t *out)
 {
     const unsigned max_bytes = (bits + 6u) / 7u;
     size_t p = r->pos;
@@ -110,7 +110,7 @@ static int leb_read_signed(SnxwReader *r, unsigned bits, int64_t *out)
         if (p >= r->end)
         {
             r->pos = p;
-            return SNXW_ERR_TRUNCATED;
+            return WASMVM_ERR_TRUNCATED;
         }
         b = r->base[p];
         if (i == max_bytes - 1u)
@@ -124,12 +124,12 @@ static int leb_read_signed(SnxwReader *r, unsigned bits, int64_t *out)
             if ((b & 0x80u) != 0)
             {
                 r->pos = p;
-                return SNXW_ERR_LEB_TOO_LONG;
+                return WASMVM_ERR_LEB_TOO_LONG;
             }
             if (top != 0 && top != top_mask)
             {
                 r->pos = p;
-                return SNXW_ERR_LEB_RANGE;
+                return WASMVM_ERR_LEB_RANGE;
             }
         }
         value |= (uint64_t)(b & 0x7Fu) << shift;
@@ -148,43 +148,43 @@ static int leb_read_signed(SnxwReader *r, unsigned bits, int64_t *out)
              * implementation-defined in C11 (6.3.1.3); gcc and clang define
              * it as reduction modulo 2^64, which is two's complement. */
             *out = (int64_t)value;
-            return SNXW_OK;
+            return WASMVM_OK;
         }
     }
     r->pos = p;
-    return SNXW_ERR_LEB_TOO_LONG;
+    return WASMVM_ERR_LEB_TOO_LONG;
 }
 
-int snxw_leb_u32(SnxwReader *r, uint32_t *out)
+int wasmvm_leb_u32(WasmvmReader *r, uint32_t *out)
 {
     uint64_t v = 0;
     int rc = leb_read_unsigned(r, 32u, &v);
 
-    if (rc == SNXW_OK)
+    if (rc == WASMVM_OK)
     {
         *out = (uint32_t)v;
     }
     return rc;
 }
 
-int snxw_leb_s32(SnxwReader *r, int32_t *out)
+int wasmvm_leb_s32(WasmvmReader *r, int32_t *out)
 {
     int64_t v = 0;
     int rc = leb_read_signed(r, 32u, &v);
 
-    if (rc == SNXW_OK)
+    if (rc == WASMVM_OK)
     {
         *out = (int32_t)v;
     }
     return rc;
 }
 
-int snxw_leb_s33(SnxwReader *r, int64_t *out)
+int wasmvm_leb_s33(WasmvmReader *r, int64_t *out)
 {
     return leb_read_signed(r, 33u, out);
 }
 
-int snxw_leb_s64(SnxwReader *r, int64_t *out)
+int wasmvm_leb_s64(WasmvmReader *r, int64_t *out)
 {
     return leb_read_signed(r, 64u, out);
 }

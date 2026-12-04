@@ -1,5 +1,5 @@
 /*
- * test_util.h - the small test harness used by the snxwasm unit tests.
+ * test_util.h - the small test harness used by the libwasmvm unit tests.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (C) 2026 RetroCore Labs

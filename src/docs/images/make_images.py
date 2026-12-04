@@ -4,8 +4,8 @@
 Regenerate (from src/docs/images):  python3 make_images.py
 Needs Inkscape 1.x on the PATH and the Lato and DejaVu Sans Mono fonts installed.
 Every fact in the pictures comes from the code and documents named next to it:
-src/docs/design.md, src/docs/snx-format.md (Part B),
-src/include/snxw/*.h, and sintranx src/subsys/snx/snx.c (the door, the run loop).
+src/docs/design.md, src/docs/snx-format.md (Part B, the .snx add-on),
+src/include/wasmvm/*.h, src/addons/snx/include/wasmvm/wasmvm_snx.h, and sintranx src/subsys/snx/snx.c (the door, the run loop).
 """
 import os
 import subprocess
@@ -120,17 +120,18 @@ def engine():
     y0 = 122
     s.rect(40, y0, 1120, 116, C["api"][0], None, r=16)
     s.text(60, y0 + 30, "PUBLIC C INTERFACE", 14, "#94a3b8", 800)
-    s.text(1140, y0 + 30, "src/include/snxw/snxw_module.h · snxw_engine.h", 13, "#94a3b8", 400, "end", mono=True)
+    s.text(1140, y0 + 30, "src/include/wasmvm/wasmvm_module.h · wasmvm_engine.h", 13, "#94a3b8", 400, "end", mono=True)
     groups = [
-        ("Load", ["snxw_module_decode", "snxw_module_validate"]),
-        ("Start", ["snxw_config_default", "snxw_instance_new"]),
-        ("Run", ["snxw_call  ·  snxw_run(budget)", "snxw_host_resume  ·  snxw_host_trap"]),
-        ("Read back", ["snxw_results  ·  snxw_trap_code", "snxw_instance_memory  ·  snxw_global_get"]),
+        ("Load", ["wasmvm_module_decode", "wasmvm_module_validate"]),
+        ("Start", ["wasmvm_config_default", "wasmvm_instance_new"]),
+        ("Run", ["wasmvm_call  ·  wasmvm_run(budget)", "wasmvm_host_resume  ·  wasmvm_host_trap"]),
+        ("Read back", ["wasmvm_results  ·  wasmvm_trap_code", "wasmvm_instance_memory  ·  wasmvm_global_get"]),
     ]
-    gx = [60, 290, 520, 830]
+    # x of each group: the wasmvm_ names need the room up to the right edge (1140)
+    gx = [60, 265, 470, 800]
     for (g, fns), x in zip(groups, gx):
         s.text(x, y0 + 60, g, 16, "#fbbf24", 800)
-        s.lines(x, y0 + 84, fns, 13.5, "#e2e8f0", gap=20, mono=True)
+        s.lines(x, y0 + 84, fns, 12.5, "#e2e8f0", gap=20, mono=True)
 
     # Pipeline
     py = 300
@@ -143,19 +144,19 @@ def engine():
     w, h, gap = 232, 236, 22
     xs = [176 + i * (w + gap) for i in range(4)]
     stage(s, xs[0], py, w, h, "dec", 1, "Decode", "spec ch. 5",
-          ["snxw_module.c  sections.c", "segments.c  types.c  leb.c"],
+          ["wasmvm_module.c  sections.c", "segments.c  types.c  leb.c"],
           ["Reads the binary format.", "Checks every count, length,", "LEB128 number and the",
            "section order. Never reads", "past the end of the buffer."])
     stage(s, xs[1], py, w, h, "val", 2, "Validate", "spec ch. 3",
-          ["snxw_validate.c", "snxw_vbody.c"],
+          ["wasmvm_validate.c", "wasmvm_vbody.c"],
           ["Checks the module rules", "and gives every instruction", "its types (operand and", "control stacks). Leaves", "side tables: where each", "block's else and end are."])
     stage(s, xs[2], py, w, h, "ins", 3, "Instantiate", "spec 4.5.4",
-          ["snxw_instance.c"],
+          ["wasmvm_instance.c"],
           ["Binds every import from the", "host table (host functions,", "or exports of another",
            "instance). Makes memory,", "tables, globals, segments;",
            "applies the host's limits."])
     stage(s, xs[3], py, w, h, "run", 4, "Run", "spec 4.3, 4.4",
-          ["snxw_exec.c  numeric.c", "snxw_simd.c"],
+          ["wasmvm_exec.c  numeric.c", "wasmvm_simd.c"],
           ["Interprets the validated", "bytes — all 2.0 instructions,", "SIMD (v128) included.",
            "Can stop after any", "instruction and go on", "later. Details below.", ""])
     s.arrow([(152, py + 105), (xs[0] - 4, py + 105)], C["bytes"][1])
@@ -182,7 +183,7 @@ def engine():
     # run results
     rx = 380
     s.rect(rx - 14, ly + 104, 250, 34, "#ffffff", C["run"][1], r=17, sw=2)
-    s.text(rx + 111, ly + 127, "snxw_run(inst, budget)", 15, C["run"][2], 700, "middle", mono=True)
+    s.text(rx + 111, ly + 127, "wasmvm_run(inst, budget)", 15, C["run"][2], 700, "middle", mono=True)
     res = [("DONE", "finished; results ready", C["host"][1]),
            ("BUDGET", "budget used up; run again", C["dec"][1]),
            ("PARKED", "a host call waits", C["snx"][1]),
@@ -211,7 +212,7 @@ def engine():
     hx = 940
     s.rect(hx, ly, 220, 300, C["host"][0], C["host"][1], r=16, sw=2)
     s.text(hx + 18, ly + 34, "Host program", 20, C["host"][2], 800)
-    s.text(hx + 18, ly + 56, "for example sintranx", 14, SUB, italic=True)
+    s.text(hx + 18, ly + 56, "the program that uses the engine", 14, SUB, italic=True)
     s.lines(hx + 18, ly + 90, ["Provides the imports:", "host functions it wrote", "in C."], 15, INK, gap=21)
     s.lines(hx + 18, ly + 172, ["A host function answers:"], 15, INK)
     for i, (k, d) in enumerate((("DONE", "here are the results"), ("PARK", "answer comes later"), ("TRAP", "stop this call"))):
@@ -286,7 +287,7 @@ def snx():
     s.rect(40, ly, 18, 18, C["dec"][0], C["dec"][1], r=4)
     s.text(66, ly + 14, "standard WebAssembly — any tool reads it", 13.5, INK)
     s.rect(330, ly, 18, 18, C["snx"][0], C["snx"][1], r=4)
-    s.text(356, ly + 14, ".snx rules (snx-format.md Part B)", 13.5, INK)
+    s.text(356, ly + 14, ".snx rules (add-on libwasmvm_snx)", 13.5, INK)
 
     # Row 2 right: the call record
     rx = 600
@@ -332,11 +333,11 @@ def snx():
     # Row 3: how sintranx loads and runs it
     by = 810
     s.text(40, by, "3  HOW SINTRANX LOADS AND RUNS IT  (sintranx src/subsys/snx/snx.c)", 14, SUB, 800)
-    lsteps = [("Decode", "snxw_module_decode", "dec"),
-              ("Validate", "snxw_module_validate", "val"),
-              ("Check .snx parts", "snxw_snx_info", "snx"),
-              ("Check entry", "snxw_snx_check_entry", "snx"),
-              ("Instantiate", "snxw_instance_new", "ins")]
+    lsteps = [("Decode", "wasmvm_module_decode", "dec"),
+              ("Validate", "wasmvm_module_validate", "val"),
+              ("Check .snx parts", "wasmvm_snx_info", "snx"),
+              ("Check entry", "wasmvm_snx_check_entry", "snx"),
+              ("Instantiate", "wasmvm_instance_new", "ins")]
     bw, bg = 200, 24
     for i, (a, b, k) in enumerate(lsteps):
         bx = 40 + i * (bw + bg)
@@ -359,7 +360,7 @@ def snx():
     ry2 = by + 142
     s.rect(40, ry2, 1120, 128 - 30, C["host"][0], C["host"][1], r=14, sw=2)
     s.text(60, ry2 + 30, "Run on the program's own thread", 17, C["host"][2], 800)
-    s.lines(60, ry2 + 56, ["snxw_run in slices of 65,536 instructions; between slices it checks for a break key.",
+    s.lines(60, ry2 + 56, ["wasmvm_run in slices of 65,536 instructions; between slices it checks for a break key.",
                            "At snx.mon_call the engine PARKS; the kernel thread carries out the call with ndmonlib's ND-500 path, then the program resumes."],
             14.5, INK, gap=21)
     s.text(1140, ry2 + 30, "one call in detail: next picture", 13.5, SUB, 400, "end", italic=True)
@@ -373,7 +374,7 @@ def sequence():
     s = Svg(1200, 1130)
     s.card("One monitor call through the door",
            "What happens, in order, when a .snx program calls SINTRAN (sintranx src/subsys/snx/snx.c, "
-           "libwasmvm snxw_engine.h).")
+           "libwasmvm wasmvm_engine.h).")
     lanes = [(".snx program", "WebAssembly code", "snx"),
              ("libwasmvm", "the engine", "run"),
              ("program thread", "sintranx", "host"),
@@ -419,9 +420,9 @@ def sequence():
     y += 70
     msg(0, 1, y, "calls the import snx.mon_call", C["snx"][1], 2, "(base, record)")
     y += 62
-    msg(1, 2, y, "host function: note base and record", C["run"][1], 3, "answers SNXW_HOST_PARK")
+    msg(1, 2, y, "host function: note base and record", C["run"][1], 3, "answers WASMVM_HOST_PARK")
     y += 62
-    msg(1, 2, y, "snxw_run returns PARKED", C["run"][1], 4, dash="7 5")
+    msg(1, 2, y, "wasmvm_run returns PARKED", C["run"][1], 4, dash="7 5")
     y += 62
     msg(2, 3, y, "hand the call over", C["host"][1], 5, "sx_kernel_call")
     y += 52
@@ -437,7 +438,7 @@ def sequence():
     y += h + 26
     msg(3, 2, y, "result back", C["host"][1], 8, dash="7 5")
     y += 62
-    msg(2, 1, y, "snxw_host_resume(result)", C["host"][1], 9, "then snxw_run again")
+    msg(2, 1, y, "wasmvm_host_resume(result)", C["host"][1], 9, "then wasmvm_run again")
     y += 62
     msg(1, 0, y, "mon_call returns 0, or the error code", C["run"][1], 10, dash="7 5")
 

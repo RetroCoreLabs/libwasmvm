@@ -1,11 +1,11 @@
 /*
- * snxw_numeric.c - numeric instructions (spec 2.0 section 4.3 "Numerics"
+ * wasmvm_numeric.c - numeric instructions (spec 2.0 section 4.3 "Numerics"
  * and 4.4.1 "Numeric Instructions").
  *
  * SPDX-License-Identifier: MIT
  * Copyright (C) 2026 RetroCore Labs
  *
- * Values are 64-bit slots (snxw_engine.h). Floats are moved in and out of
+ * Values are 64-bit slots (wasmvm_engine.h). Floats are moved in and out of
  * slots with memcpy so their bit patterns, NaN payloads included, are kept.
  *
  * Floating point follows IEEE 754 with round-to-nearest-even, which is the
@@ -19,7 +19,7 @@
 #include <math.h>
 #include <string.h>
 
-#include "snxw_engine_internal.h"
+#include "wasmvm_engine_internal.h"
 
 static float as_f32(uint64_t v)
 {
@@ -134,32 +134,32 @@ static int bin_i32(uint32_t op, uint32_t a, uint32_t b, uint64_t *out)
     case 0x6D: /* div_s: by zero traps; INT_MIN / -1 does not fit and traps */
         if (b == 0)
         {
-            return SNXW_TRAP_DIV_ZERO;
+            return WASMVM_TRAP_DIV_ZERO;
         }
         if (a == 0x80000000u && sb == -1)
         {
-            return SNXW_TRAP_INT_OVERFLOW;
+            return WASMVM_TRAP_INT_OVERFLOW;
         }
         r = (uint32_t)(sa / sb);
         break;
     case 0x6E:
         if (b == 0)
         {
-            return SNXW_TRAP_DIV_ZERO;
+            return WASMVM_TRAP_DIV_ZERO;
         }
         r = a / b;
         break;
     case 0x6F: /* rem_s: INT_MIN rem -1 is 0 (spec irem_s) */
         if (b == 0)
         {
-            return SNXW_TRAP_DIV_ZERO;
+            return WASMVM_TRAP_DIV_ZERO;
         }
         r = (sb == -1) ? 0u : (uint32_t)(sa % sb);
         break;
     case 0x70:
         if (b == 0)
         {
-            return SNXW_TRAP_DIV_ZERO;
+            return WASMVM_TRAP_DIV_ZERO;
         }
         r = a % b;
         break;
@@ -175,7 +175,7 @@ static int bin_i32(uint32_t op, uint32_t a, uint32_t b, uint64_t *out)
     default: r = rotl32(a, 32u - (b & 31u)); break; /* 0x78 rotr */
     }
     *out = r;
-    return SNXW_TRAP_NONE;
+    return WASMVM_TRAP_NONE;
 }
 
 /* i64 binary operators 0x7C-0x8A. */
@@ -193,32 +193,32 @@ static int bin_i64(uint32_t op, uint64_t a, uint64_t b, uint64_t *out)
     case 0x7F:
         if (b == 0)
         {
-            return SNXW_TRAP_DIV_ZERO;
+            return WASMVM_TRAP_DIV_ZERO;
         }
         if (a == 0x8000000000000000u && sb == -1)
         {
-            return SNXW_TRAP_INT_OVERFLOW;
+            return WASMVM_TRAP_INT_OVERFLOW;
         }
         r = (uint64_t)(sa / sb);
         break;
     case 0x80:
         if (b == 0)
         {
-            return SNXW_TRAP_DIV_ZERO;
+            return WASMVM_TRAP_DIV_ZERO;
         }
         r = a / b;
         break;
     case 0x81:
         if (b == 0)
         {
-            return SNXW_TRAP_DIV_ZERO;
+            return WASMVM_TRAP_DIV_ZERO;
         }
         r = (sb == -1) ? 0u : (uint64_t)(sa % sb);
         break;
     case 0x82:
         if (b == 0)
         {
-            return SNXW_TRAP_DIV_ZERO;
+            return WASMVM_TRAP_DIV_ZERO;
         }
         r = a % b;
         break;
@@ -232,7 +232,7 @@ static int bin_i64(uint32_t op, uint64_t a, uint64_t b, uint64_t *out)
     default: r = rotl64(a, 64u - (b & 63u)); break; /* 0x8A rotr */
     }
     *out = r;
-    return SNXW_TRAP_NONE;
+    return WASMVM_TRAP_NONE;
 }
 
 /* Comparisons 0x46-0x4F, 0x51-0x5A: eq ne lt_s lt_u gt_s gt_u le_s le_u ge_s ge_u. */
@@ -304,28 +304,28 @@ static uint64_t bin_float(uint32_t op, uint64_t a, uint64_t b)
     }
 }
 
-int snxw_num_binary(uint32_t op, uint64_t a, uint64_t b, uint64_t *out)
+int wasmvm_num_binary(uint32_t op, uint64_t a, uint64_t b, uint64_t *out)
 {
     if (op >= 0x46 && op <= 0x4F)
     {
         *out = cmp_int(op - 0x46u, (uint32_t)a, (uint32_t)b, (int32_t)(uint32_t)a,
                        (int32_t)(uint32_t)b);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (op >= 0x51 && op <= 0x5A)
     {
         *out = cmp_int(op - 0x51u, a, b, (int64_t)a, (int64_t)b);
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (op >= 0x5B && op <= 0x60)
     {
         *out = cmp_float(op - 0x5Bu, as_f32(a), as_f32(b));
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (op >= 0x61 && op <= 0x66)
     {
         *out = cmp_float(op - 0x61u, as_f64(a), as_f64(b));
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (op >= 0x6A && op <= 0x78)
     {
@@ -336,7 +336,7 @@ int snxw_num_binary(uint32_t op, uint64_t a, uint64_t b, uint64_t *out)
         return bin_i64(op, a, b, out);
     }
     *out = bin_float(op, a, b);
-    return SNXW_TRAP_NONE;
+    return WASMVM_TRAP_NONE;
 }
 
 /*
@@ -344,8 +344,8 @@ int snxw_num_binary(uint32_t op, uint64_t a, uint64_t b, uint64_t *out)
  * _sat forms). `x` is exact in double for both f32 and f64 inputs. The
  * value is in range when its truncation fits: for signed N bits that is
  * -2^(N-1) - 1 < x < 2^(N-1); for unsigned, -1 < x < 2^N.
- * Returns SNXW_TRAP_NONE; when `sat` is false, SNXW_TRAP_BAD_CONVERSION for
- * NaN and SNXW_TRAP_INT_OVERFLOW for a value out of range (both are traps
+ * Returns WASMVM_TRAP_NONE; when `sat` is false, WASMVM_TRAP_BAD_CONVERSION for
+ * NaN and WASMVM_TRAP_INT_OVERFLOW for a value out of range (both are traps
  * in spec 4.3.3; the two codes follow the two trap texts of the spec test
  * suite, "invalid conversion to integer" and "integer overflow"); with
  * `sat` the result is clamped and NaN
@@ -370,13 +370,13 @@ static int trunc_to(double x, int bits, bool is_signed, bool sat, uint64_t *out)
     if (isnan(x))
     {
         *out = 0;
-        return sat ? SNXW_TRAP_NONE : SNXW_TRAP_BAD_CONVERSION;
+        return sat ? WASMVM_TRAP_NONE : WASMVM_TRAP_BAD_CONVERSION;
     }
     if (!(x > lo || (bits == 64 && is_signed && x == lo)) || !(x < hi))
     {
         if (!sat)
         {
-            return SNXW_TRAP_INT_OVERFLOW;
+            return WASMVM_TRAP_INT_OVERFLOW;
         }
         if (x < 0)
         {
@@ -387,7 +387,7 @@ static int trunc_to(double x, int bits, bool is_signed, bool sat, uint64_t *out)
             *out = is_signed ? ((bits == 32) ? 0x7FFFFFFFu : 0x7FFFFFFFFFFFFFFFu)
                              : ((bits == 32) ? 0xFFFFFFFFu : UINT64_MAX);
         }
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
     if (is_signed)
     {
@@ -399,7 +399,7 @@ static int trunc_to(double x, int bits, bool is_signed, bool sat, uint64_t *out)
     {
         *out = (bits == 32) ? (uint64_t)(uint32_t)x : (uint64_t)x;
     }
-    return SNXW_TRAP_NONE;
+    return WASMVM_TRAP_NONE;
 }
 
 /* Conversions 0xA7-0xBF (spec 4.3.4) and the saturating group 0x100+n. */
@@ -414,30 +414,30 @@ static int convert(uint32_t op, uint64_t a, uint64_t *out)
     }
     switch (op)
     {
-    case 0xA7: *out = (uint32_t)a; return SNXW_TRAP_NONE;
+    case 0xA7: *out = (uint32_t)a; return WASMVM_TRAP_NONE;
     case 0xA8: return trunc_to(as_f32(a), 32, true, false, out);
     case 0xA9: return trunc_to(as_f32(a), 32, false, false, out);
     case 0xAA: return trunc_to(as_f64(a), 32, true, false, out);
     case 0xAB: return trunc_to(as_f64(a), 32, false, false, out);
-    case 0xAC: *out = (uint64_t)(int64_t)(int32_t)(uint32_t)a; return SNXW_TRAP_NONE;
-    case 0xAD: *out = (uint32_t)a; return SNXW_TRAP_NONE;
+    case 0xAC: *out = (uint64_t)(int64_t)(int32_t)(uint32_t)a; return WASMVM_TRAP_NONE;
+    case 0xAD: *out = (uint32_t)a; return WASMVM_TRAP_NONE;
     case 0xAE: return trunc_to(as_f32(a), 64, true, false, out);
     case 0xAF: return trunc_to(as_f32(a), 64, false, false, out);
     case 0xB0: return trunc_to(as_f64(a), 64, true, false, out);
     case 0xB1: return trunc_to(as_f64(a), 64, false, false, out);
-    case 0xB2: *out = from_f32((float)(int32_t)(uint32_t)a); return SNXW_TRAP_NONE;
-    case 0xB3: *out = from_f32((float)(uint32_t)a); return SNXW_TRAP_NONE;
-    case 0xB4: *out = from_f32((float)(int64_t)a); return SNXW_TRAP_NONE;
-    case 0xB5: *out = from_f32((float)a); return SNXW_TRAP_NONE;
-    case 0xB6: *out = from_f32((float)as_f64(a)); return SNXW_TRAP_NONE;
-    case 0xB7: *out = from_f64((double)(int32_t)(uint32_t)a); return SNXW_TRAP_NONE;
-    case 0xB8: *out = from_f64((double)(uint32_t)a); return SNXW_TRAP_NONE;
-    case 0xB9: *out = from_f64((double)(int64_t)a); return SNXW_TRAP_NONE;
-    case 0xBA: *out = from_f64((double)a); return SNXW_TRAP_NONE;
-    case 0xBB: *out = from_f64((double)as_f32(a)); return SNXW_TRAP_NONE;
+    case 0xB2: *out = from_f32((float)(int32_t)(uint32_t)a); return WASMVM_TRAP_NONE;
+    case 0xB3: *out = from_f32((float)(uint32_t)a); return WASMVM_TRAP_NONE;
+    case 0xB4: *out = from_f32((float)(int64_t)a); return WASMVM_TRAP_NONE;
+    case 0xB5: *out = from_f32((float)a); return WASMVM_TRAP_NONE;
+    case 0xB6: *out = from_f32((float)as_f64(a)); return WASMVM_TRAP_NONE;
+    case 0xB7: *out = from_f64((double)(int32_t)(uint32_t)a); return WASMVM_TRAP_NONE;
+    case 0xB8: *out = from_f64((double)(uint32_t)a); return WASMVM_TRAP_NONE;
+    case 0xB9: *out = from_f64((double)(int64_t)a); return WASMVM_TRAP_NONE;
+    case 0xBA: *out = from_f64((double)a); return WASMVM_TRAP_NONE;
+    case 0xBB: *out = from_f64((double)as_f32(a)); return WASMVM_TRAP_NONE;
     default: /* 0xBC-0xBF reinterpret: the bits stay as they are */
         *out = (op == 0xBC || op == 0xBE) ? (uint32_t)a : a;
-        return SNXW_TRAP_NONE;
+        return WASMVM_TRAP_NONE;
     }
 }
 
@@ -514,30 +514,30 @@ static uint64_t ctz64(uint64_t x, uint32_t bits)
     return n;
 }
 
-int snxw_num_unary(uint32_t op, uint64_t a, uint64_t *out)
+int wasmvm_num_unary(uint32_t op, uint64_t a, uint64_t *out)
 {
     uint32_t a32 = (uint32_t)a;
 
     switch (op)
     {
-    case 0x45: *out = (a32 == 0); return SNXW_TRAP_NONE;
-    case 0x50: *out = (a == 0); return SNXW_TRAP_NONE;
-    case 0x67: *out = clz64(a32, 32); return SNXW_TRAP_NONE;
-    case 0x68: *out = ctz64(a32, 32); return SNXW_TRAP_NONE;
-    case 0x69: *out = popcnt64(a32); return SNXW_TRAP_NONE;
-    case 0x79: *out = clz64(a, 64); return SNXW_TRAP_NONE;
-    case 0x7A: *out = ctz64(a, 64); return SNXW_TRAP_NONE;
-    case 0x7B: *out = popcnt64(a); return SNXW_TRAP_NONE;
-    case 0xC0: *out = (uint32_t)(int32_t)(int8_t)(uint8_t)a; return SNXW_TRAP_NONE;
-    case 0xC1: *out = (uint32_t)(int32_t)(int16_t)(uint16_t)a; return SNXW_TRAP_NONE;
-    case 0xC2: *out = (uint64_t)(int64_t)(int8_t)(uint8_t)a; return SNXW_TRAP_NONE;
-    case 0xC3: *out = (uint64_t)(int64_t)(int16_t)(uint16_t)a; return SNXW_TRAP_NONE;
-    case 0xC4: *out = (uint64_t)(int64_t)(int32_t)(uint32_t)a; return SNXW_TRAP_NONE;
+    case 0x45: *out = (a32 == 0); return WASMVM_TRAP_NONE;
+    case 0x50: *out = (a == 0); return WASMVM_TRAP_NONE;
+    case 0x67: *out = clz64(a32, 32); return WASMVM_TRAP_NONE;
+    case 0x68: *out = ctz64(a32, 32); return WASMVM_TRAP_NONE;
+    case 0x69: *out = popcnt64(a32); return WASMVM_TRAP_NONE;
+    case 0x79: *out = clz64(a, 64); return WASMVM_TRAP_NONE;
+    case 0x7A: *out = ctz64(a, 64); return WASMVM_TRAP_NONE;
+    case 0x7B: *out = popcnt64(a); return WASMVM_TRAP_NONE;
+    case 0xC0: *out = (uint32_t)(int32_t)(int8_t)(uint8_t)a; return WASMVM_TRAP_NONE;
+    case 0xC1: *out = (uint32_t)(int32_t)(int16_t)(uint16_t)a; return WASMVM_TRAP_NONE;
+    case 0xC2: *out = (uint64_t)(int64_t)(int8_t)(uint8_t)a; return WASMVM_TRAP_NONE;
+    case 0xC3: *out = (uint64_t)(int64_t)(int16_t)(uint16_t)a; return WASMVM_TRAP_NONE;
+    case 0xC4: *out = (uint64_t)(int64_t)(int32_t)(uint32_t)a; return WASMVM_TRAP_NONE;
     default:
         if (op >= 0x8B && op <= 0x9F)
         {
             *out = unary_float(op, a);
-            return SNXW_TRAP_NONE;
+            return WASMVM_TRAP_NONE;
         }
         return convert(op, a, out);
     }

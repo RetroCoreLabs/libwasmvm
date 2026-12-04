@@ -1,5 +1,5 @@
 /*
- * test_main.c - runs every snxwasm unit test, or those whose name contains argv[1].
+ * test_main.c - runs every libwasmvm unit test, or those whose name contains argv[1].
  *
  * SPDX-License-Identifier: MIT
  * Copyright (C) 2026 RetroCore Labs
@@ -7,7 +7,7 @@
  * Exit code 0 when every check passed, 1 otherwise. Prints one line per
  * failed check and a total at the end.
  *
- * Usage: snxw_unit_tests [--results] [filter]
+ * Usage: wasmvm_unit_tests [--results] [filter]
  *   --results  also print one line per test that ran, "PASS name" or
  *              "FAIL name", for the CI test report (src/tools/test_report.py).
  */

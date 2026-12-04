@@ -38,7 +38,7 @@ f32.json: passed 10 failed 1 text 0
 
 class TempDir(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.mkdtemp(prefix="snxw-report-test-")
+        self.dir = tempfile.mkdtemp(prefix="wasmvm-report-test-")
 
     def tearDown(self):
         shutil.rmtree(self.dir)

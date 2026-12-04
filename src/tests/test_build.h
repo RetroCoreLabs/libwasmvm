@@ -15,7 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "snxw/snxw_engine.h"
+#include "wasmvm/wasmvm_engine.h"
 
 typedef struct
 {
@@ -57,9 +57,9 @@ typedef struct
 {
     uint8_t bytes[16384];
     size_t size;
-    SnxwModule mod;
-    SnxwInstance *inst;
-    SnxwError err;
+    WasmvmModule mod;
+    WasmvmInstance *inst;
+    WasmvmError err;
 } TInst;
 
 /* Build the bytes of `spec` into t->bytes. Returns the size or 0. */
@@ -68,15 +68,15 @@ size_t tbuild(const TModSpec *spec, uint8_t *out, size_t cap);
 /* Build, decode and validate. Returns the first failing result code. */
 int tvalidate(const TModSpec *spec);
 
-/* Build, decode, validate and instantiate. Returns SNXW_OK or the first
+/* Build, decode, validate and instantiate. Returns WASMVM_OK or the first
  * failing result code. t must be closed with tclose in either case. */
-int topen(TInst *t, const TModSpec *spec, const SnxwHostTable *host, const SnxwConfig *cfg);
+int topen(TInst *t, const TModSpec *spec, const WasmvmHostTable *host, const WasmvmConfig *cfg);
 void tclose(TInst *t);
 
 /* Prepare a call and run it with slices of `budget` until it is no longer
- * SNXW_RUN_BUDGET. Returns the last run status; results are copied to
- * `res` (room for 8). *steps counts the snxw_run calls (may be NULL). */
-int tcall(SnxwInstance *inst, uint32_t func, const uint64_t *args, uint32_t argc,
+ * WASMVM_RUN_BUDGET. Returns the last run status; results are copied to
+ * `res` (room for 8). *steps counts the wasmvm_run calls (may be NULL). */
+int tcall(WasmvmInstance *inst, uint32_t func, const uint64_t *args, uint32_t argc,
           uint64_t budget, uint64_t *res, uint32_t *nres, uint64_t *steps);
 
 /* Run the call once with an unlimited budget and once with budget 1, and

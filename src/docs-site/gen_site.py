@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gen_site.py - writes the snxwasm documentation site source, ready for MkDocs.
+"""gen_site.py - writes the libwasmvm documentation site source, ready for MkDocs.
 
 SPDX-License-Identifier: MIT
 Copyright (C) 2026 RetroCore Labs
@@ -14,7 +14,8 @@ gitignored build folder). It receives:
   docs/index.md     src/docs-site/home.md
   docs/guides/*.md  every tracked src/docs/*.md (the hand-written guides)
   docs/api/*.md     the C API reference, one page per public header in
-                    src/include/snxw/, made from the comment above each
+                    src/include/wasmvm/ and src/addons/*/include/wasmvm/,
+                    made from the comment above each
                     declaration (plain /* */ blocks, the house style), with
                     the source in a fold-out, a link to the header line and to
                     the definition in src/lib/ on GitHub, and links both ways
@@ -37,7 +38,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)
-REPO_URL = "https://github.com/RetroCoreLabs/snxwasm"
+REPO_URL = "https://github.com/RetroCoreLabs/libwasmvm"
 BRANCH = "master"
 
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -176,7 +177,7 @@ def parse_header(text):
         pending = ""
         i += 1
         # Further prototypes right below, with no blank line and no comment of
-        # their own, share the comment above (snxw_leb.h writes them so).
+        # their own, share the comment above (wasmvm_leb.h writes them so).
         while i < n and lines[i].strip() and not lines[i].strip().startswith(("/*", "#")):
             chunk = []
             while i < n:
@@ -238,8 +239,10 @@ def git_files(pattern_dir):
 
 def api_pages(out_docs):
     """Write docs/api/*.md and return the nav entries."""
-    headers = [h for h in git_files("include/snxw") if h.endswith(".h")]
-    libs = [l for l in git_files("lib") if l.endswith(".c")]
+    # the engine's headers first, then each add-on's (src/addons/<name>/include/wasmvm/)
+    headers = [h for h in git_files("include/wasmvm") if h.endswith(".h")]
+    headers += [h for h in git_files("addons") if h.endswith(".h") and "/include/wasmvm/" in h]
+    libs = [l for l in git_files("lib") + git_files("addons") if l.endswith(".c")]
     lib_text = {}
     for l in libs:
         with open(os.path.join(SRC, l), encoding="utf-8") as fh:
@@ -328,9 +331,10 @@ def api_pages(out_docs):
             fh.write("\n".join(out) + "\n")
         nav.append({os.path.basename(h): "api/%s.md" % page})
     idx = ["# C API reference", "",
-           "Every declaration in the public headers `src/include/snxw/*.h`, made from the "
+           "Every declaration in the public headers of the engine, `src/include/wasmvm/*.h`, "
+           "and of the add-ons, `src/addons/*/include/wasmvm/*.h`, made from the "
            "comment above it in the header. Each entry links to its header line and, for a "
-           "function, to its definition in `src/lib/`.", "",
+           "function, to its definition in `src/lib/` or `src/addons/`.", "",
            "| Name | Kind | Header | First line of its comment |", "|---|---|---|---|"]
     idx += [row for _, row in sorted(index_rows)]
     with open(os.path.join(out_docs, "api", "index.md"), "w", encoding="utf-8") as fh:
@@ -342,15 +346,29 @@ def guide_pages(out_docs):
     """Copy the tracked hand-written guides; return their nav entries."""
     os.makedirs(os.path.join(out_docs, "guides"))
     nav = []
-    titles = {"snx-format.md": "The .snx file format", "design.md": "Engine design",
-              "debugging.md": "Debugging programs",
-              "PLAN.md": "Plan (outstanding work)", "BUGS.md": "Known defects"}
-    order = ["snx-format.md", "design.md", "debugging.md", "PLAN.md", "BUGS.md"]
+    titles = {"wasm-format.md": "The WebAssembly binary module", "design.md": "Engine design",
+              "PLAN.md": "Plan (outstanding work)", "BUGS.md": "Known defects",
+              "snx-format.md": "The .snx file format", "debugging.md": "Debugging .snx programs"}
+    order = ["wasm-format.md", "design.md", "PLAN.md", "BUGS.md"]
+    # the guides of the add-ons, listed under "Add-ons", not among the engine's guides
+    addon_order = ["snx-format.md", "debugging.md"]
     found = [os.path.basename(f) for f in git_files("docs") if f.endswith(".md")
              and os.path.dirname(f) == "docs"]
+    addons = []
     for name in sorted(found, key=lambda x: (order.index(x) if x in order else 99, x)):
         shutil.copy(os.path.join(SRC, "docs", name), os.path.join(out_docs, "guides", name))
-        nav.append({titles.get(name, name[:-3]): "guides/" + name})
+        entry = {titles.get(name, name[:-3]): "guides/" + name}
+        if name in addon_order:
+            addons.append((addon_order.index(name), entry))
+        else:
+            nav.append(entry)
+    if addons:
+        nav.append({"Add-ons: .snx": [e for _, e in sorted(addons, key=lambda p: p[0])]})
+    # the guides show pictures as images/<name>.png, as in src/docs
+    os.makedirs(os.path.join(out_docs, "guides", "images"))
+    for f in git_files("docs/images"):
+        if f.endswith(".png"):
+            shutil.copy(os.path.join(SRC, f), os.path.join(out_docs, "guides", "images"))
     return nav
 
 
@@ -359,7 +377,7 @@ def _yaml_nav(entries, indent):
     for e in entries:
         for k, v in e.items():
             if isinstance(v, list):
-                out.append("%s- %s:" % (indent, k))
+                out.append('%s- "%s":' % (indent, k.replace('"', '\\"')))
                 out += _yaml_nav(v, indent + "    ")
             else:
                 out.append('%s- "%s": %s' % (indent, k.replace('"', '\\"'), v))
@@ -367,7 +385,7 @@ def _yaml_nav(entries, indent):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description="Write the snxwasm docs site source.")
+    ap = argparse.ArgumentParser(description="Write the libwasmvm docs site source.")
     ap.add_argument("--report", required=True, help="test report Markdown from test_report.py")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
@@ -377,7 +395,7 @@ def main(argv):
     docs = os.path.join(out, "docs")
     os.makedirs(os.path.join(docs, "assets"))
     shutil.copy(os.path.join(HERE, "home.md"), os.path.join(docs, "index.md"))
-    shutil.copy(os.path.join(SRC, "assets", "snxwasm.svg"), os.path.join(docs, "assets"))
+    shutil.copy(os.path.join(SRC, "assets", "libwasmvm.svg"), os.path.join(docs, "assets"))
     shutil.copy(os.path.join(HERE, "extra.css"), os.path.join(docs, "assets"))
     shutil.copy(a.report, os.path.join(docs, "test-report.md"))
     # the architecture pictures (src/docs/images, drawn by make_images.py), for the home page

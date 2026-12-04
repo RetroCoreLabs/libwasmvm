@@ -10,16 +10,16 @@
  * global. Module B imports all four. Every change made through B must be
  * seen through A and the other way round, because an import is the same
  * instance, not a copy (spec 4.2.3 store, 4.5.3 allocation).
- * Every call runs with budget 1 per snxw_run, so a call that goes from one
+ * Every call runs with budget 1 per wasmvm_run, so a call that goes from one
  * instance into the other is also paused and resumed at every instruction.
  */
 #include <stdint.h>
 
-#include "snxw/snxw_engine.h"
+#include "wasmvm/wasmvm_engine.h"
 #include "test_build.h"
 #include "test_util.h"
 
-#define DONE SNXW_RUN_DONE
+#define DONE WASMVM_RUN_DONE
 
 /* A: f0 () -> 7; f1 readm: i32.load [0]; f2 getg: global 0; f3 call1:
  * call_indirect type 0 through table slot 1. Table 2 funcref with f0 at
@@ -83,7 +83,7 @@ static void spec_b(TModSpec *s)
     s->elems = (TBytes){k_b_elems, sizeof k_b_elems}; /* declarative: ref.func 4 allowed */
 }
 
-static uint64_t call1(SnxwInstance *inst, uint32_t func, int *status)
+static uint64_t call1(WasmvmInstance *inst, uint32_t func, int *status)
 {
     uint64_t res[8] = {0};
     uint32_t n = 0;
@@ -102,19 +102,19 @@ static void link_shared_imports(void)
 
     spec_a(&sa);
     spec_b(&sb);
-    if (CHECK_EQ(topen(&a, &sa, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&a, &sa, NULL, NULL), WASMVM_OK))
     {
-        SnxwHostExport ex[4] = {
-            {"a", "f", a.inst, SNXW_KIND_FUNC, 0},
-            {"a", "t", a.inst, SNXW_KIND_TABLE, 0},
-            {"a", "m", a.inst, SNXW_KIND_MEMORY, 0},
-            {"a", "g", a.inst, SNXW_KIND_GLOBAL, 0},
+        WasmvmHostExport ex[4] = {
+            {"a", "f", a.inst, WASMVM_KIND_FUNC, 0},
+            {"a", "t", a.inst, WASMVM_KIND_TABLE, 0},
+            {"a", "m", a.inst, WASMVM_KIND_MEMORY, 0},
+            {"a", "g", a.inst, WASMVM_KIND_GLOBAL, 0},
         };
-        SnxwHostTable host = {0};
+        WasmvmHostTable host = {0};
 
         host.exports = ex;
         host.export_count = 4;
-        if (CHECK_EQ(topen(&b, &sb, &host, NULL), SNXW_OK))
+        if (CHECK_EQ(topen(&b, &sb, &host, NULL), WASMVM_OK))
         {
             /* the memory is shared: B stores, A loads */
             (void)call1(b.inst, 1, &st);
@@ -159,14 +159,14 @@ static void link_failed_instance_stays(void)
     sd.funcs = &fd;
     sd.func_count = 1;
     sd.elems = TB(0x02, 0x00, 0x41, 0x01, 0x0B, 0x01, 0x00, 0x00, 0x41, 0x05, 0x0B, 0x01, 0x00);
-    if (CHECK_EQ(topen(&a, &sa, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&a, &sa, NULL, NULL), WASMVM_OK))
     {
-        SnxwHostExport ex[1] = {{"a", "t", a.inst, SNXW_KIND_TABLE, 0}};
-        SnxwHostTable host = {0};
+        WasmvmHostExport ex[1] = {{"a", "t", a.inst, WASMVM_KIND_TABLE, 0}};
+        WasmvmHostTable host = {0};
 
         host.exports = ex;
         host.export_count = 1;
-        CHECK_EQ(topen(&d, &sd, &host, NULL), SNXW_ERR_TRAP);
+        CHECK_EQ(topen(&d, &sd, &host, NULL), WASMVM_ERR_TRAP);
         CHECK(d.inst != NULL);
         CHECK_EQ(call1(a.inst, 3, &st), 9u);
         CHECK_EQ(st, DONE);
@@ -183,41 +183,41 @@ static void link_import_matching(void)
     TInst c;
 
     spec_a(&sa);
-    if (CHECK_EQ(topen(&a, &sa, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&a, &sa, NULL, NULL), WASMVM_OK))
     {
-        SnxwHostExport ex[3] = {
-            {"a", "t", a.inst, SNXW_KIND_TABLE, 0},
-            {"a", "m", a.inst, SNXW_KIND_MEMORY, 0},
-            {"a", "g", a.inst, SNXW_KIND_GLOBAL, 0},
+        WasmvmHostExport ex[3] = {
+            {"a", "t", a.inst, WASMVM_KIND_TABLE, 0},
+            {"a", "m", a.inst, WASMVM_KIND_MEMORY, 0},
+            {"a", "g", a.inst, WASMVM_KIND_GLOBAL, 0},
         };
-        SnxwHostTable host = {0};
+        WasmvmHostTable host = {0};
 
         host.exports = ex;
         host.export_count = 3;
         /* the table has 2 entries; an import asking for at least 3 does not
          * match (limits rule, spec 3.2.8) */
         sc.imports = TB(0x01, 0x01, 'a', 0x01, 't', 0x01, 0x70, 0x00, 0x03);
-        CHECK_EQ(topen(&c, &sc, &host, NULL), SNXW_ERR_IMPORT);
+        CHECK_EQ(topen(&c, &sc, &host, NULL), WASMVM_ERR_IMPORT);
         tclose(&c);
         /* at least 1 entry and no max: matches */
         sc.imports = TB(0x01, 0x01, 'a', 0x01, 't', 0x01, 0x70, 0x00, 0x01);
-        CHECK_EQ(topen(&c, &sc, &host, NULL), SNXW_OK);
+        CHECK_EQ(topen(&c, &sc, &host, NULL), WASMVM_OK);
         tclose(&c);
         /* the memory has no max; an import with a max does not match */
         sc.imports = TB(0x01, 0x01, 'a', 0x01, 'm', 0x02, 0x01, 0x01, 0x02);
-        CHECK_EQ(topen(&c, &sc, &host, NULL), SNXW_ERR_IMPORT);
+        CHECK_EQ(topen(&c, &sc, &host, NULL), WASMVM_ERR_IMPORT);
         tclose(&c);
         /* externref table for a funcref table: types differ */
         sc.imports = TB(0x01, 0x01, 'a', 0x01, 't', 0x01, 0x6F, 0x00, 0x01);
-        CHECK_EQ(topen(&c, &sc, &host, NULL), SNXW_ERR_IMPORT);
+        CHECK_EQ(topen(&c, &sc, &host, NULL), WASMVM_ERR_IMPORT);
         tclose(&c);
         /* an immutable import of a mutable global does not match */
         sc.imports = TB(0x01, 0x01, 'a', 0x01, 'g', 0x03, 0x7F, 0x00);
-        CHECK_EQ(topen(&c, &sc, &host, NULL), SNXW_ERR_IMPORT);
+        CHECK_EQ(topen(&c, &sc, &host, NULL), WASMVM_ERR_IMPORT);
         tclose(&c);
         /* an export asked for as the wrong kind does not match */
         sc.imports = TB(0x01, 0x01, 'a', 0x01, 'g', 0x02, 0x00, 0x01);
-        CHECK_EQ(topen(&c, &sc, &host, NULL), SNXW_ERR_IMPORT);
+        CHECK_EQ(topen(&c, &sc, &host, NULL), WASMVM_ERR_IMPORT);
         tclose(&c);
     }
     tclose(&a);

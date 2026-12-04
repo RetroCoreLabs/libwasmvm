@@ -1,4 +1,4 @@
-# snxwasm known defects
+# libwasmvm known defects
 
 Each defect has a number, a name, how to see it, and its cause when known.
 A failing spec test is listed here by its file and line; there is never a
@@ -11,7 +11,7 @@ Last run (2026-12-04): 148 files (the 58 `simd_*.wast` included),
 52913 commands passed, 0 failed, 0 files broken; 1093 asserts not
 applicable (1091 text-format asserts, plus 2 by the rule in B2), never
 counted as passed. Run it with
-`ctest -R spec </dev/null` (needs `-DSNXW_WAST2JSON=<path to wast2json>` at
+`ctest -R spec </dev/null` (needs `-DWASMVM_WAST2JSON=<path to wast2json>` at
 configure time).
 
 ### B1 - CLOSED (owner decision 2026-12-04): alignment exponent 32 or more
@@ -24,9 +24,9 @@ configure time).
   no rule that makes a large alignment malformed; such a module would only
   be invalid (3.3.7: 2^align not larger than the access width). The 2.0
   test suite makes it malformed.
-- Decision: follow the suite. `snxw_module_validate` refuses an alignment
-  exponent of 32 or more as a decode error, `SNXW_ERR_BAD_MEMARG`, before
-  any validation rule (`snxw_vbody.c` v_memory; unit test in
+- Decision: follow the suite. `wasmvm_module_validate` refuses an alignment
+  exponent of 32 or more as a decode error, `WASMVM_ERR_BAD_MEMARG`, before
+  any validation rule (`wasmvm_vbody.c` v_memory; unit test in
   `test_validate.c` validate_memory). Exponents 0..31 still decode; too large
   for the access is invalid as before. The five commands pass.
 
@@ -38,10 +38,10 @@ configure time).
   that uses `memory.init 1` and has no memory and no data segments).
 - The `.wasm` that wast2json (wabt 1.0.42) writes for them has a data index
   in the code and no data count section; spec 2.0 5.5.16 makes such a binary
-  malformed, and snxwasm refuses it as such (`SNXW_ERR_DATA_COUNT`;
+  malformed, and libwasmvm refuses it as such (`WASMVM_ERR_DATA_COUNT`;
   `binary.wast:494` and `:517` test that rule with the suite's own bytes and
   pass).
-- Rule (general, in `src/tools/snxw_wast.c`, no list of names or lines): an
+- Rule (general, in `src/tools/wasmvm_wast.c`, no list of names or lines): an
   `assert_invalid` whose module is written in the `.wast` as a text module
   (not `(module binary ...)`), and whose converter-made binary the engine
   refuses as malformed, cannot be testing a validation rule - the binary
@@ -76,28 +76,28 @@ configure time).
 > uses `memory.init` or `data.drop`, so the binary keeps the error the text
 > module has.
 
-No open defects are known. The unit tests (`snxw_unit_tests`, 88 tests;
+No open defects are known. The unit tests (`wasmvm_unit_tests`, 88 tests;
 `ctest </dev/null` runs them in 7 groups plus `spec`) pass in the plain
 build, under the address and undefined-behaviour sanitizers, and under
 valgrind.
 
 ## Known limits (not defects - behaviour by design, written down)
 
-- **A v128 takes two public slots.** At the interface (`snxw_call`
-  arguments, `snxw_results`, host function arguments and results,
-  `snxw_host_resume`, `snxw_global_get`) a v128 value is two `uint64_t`
+- **A v128 takes two public slots.** At the interface (`wasmvm_call`
+  arguments, `wasmvm_results`, host function arguments and results,
+  `wasmvm_host_resume`, `wasmvm_global_get`) a v128 value is two `uint64_t`
   slots, bytes 0-7 first; slot counts include the extra one
-  (`snxw_engine.h`). A host function may have at most 16 results and at
+  (`wasmvm_engine.h`). A host function may have at most 16 results and at
   most 32 result slots.
 - **An instance must outlive every instance that imported from it.** Imports
   of functions, tables, memories and globals of another instance
-  (`SnxwHostExport`) share that instance's storage; the engine counts no
+  (`WasmvmHostExport`) share that instance's storage; the engine counts no
   references, so the host frees importers first.
-- **A host global is copied** into the importing instance (a `SnxwHostGlobal`
+- **A host global is copied** into the importing instance (a `WasmvmHostGlobal`
   is a value, not a shared cell); globals shared between instances come from
-  `SnxwHostExport`.
+  `WasmvmHostExport`.
 - **A host function may have at most 16 results**; one with more is not
-  matched (instantiation fails with `SNXW_ERR_IMPORT`).
+  matched (instantiation fails with `WASMVM_ERR_IMPORT`).
 - **NaN bit patterns of arithmetic results come from the host's IEEE
   operations.** Spec 4.3.3 allows any arithmetic NaN; the host's quieted
   input NaN meets that rule. Measured only on x86-64 (WSL, gcc); other
@@ -106,9 +106,9 @@ valgrind.
 - **Bulk instructions cost one budget unit** whatever their length
   (PLAN.md section 1).
 - The decoder does not decode instructions inside function bodies; the
-  validator does (`snxw_vbody.c`). A body that cannot be decoded is reported
-  by `snxw_module_validate` with a decode result code (for example
-  `SNXW_ERR_BAD_OPCODE`, `SNXW_ERR_BODY_END`); the result code, not the
+  validator does (`wasmvm_vbody.c`). A body that cannot be decoded is reported
+  by `wasmvm_module_validate` with a decode result code (for example
+  `WASMVM_ERR_BAD_OPCODE`, `WASMVM_ERR_BODY_END`); the result code, not the
   function, says whether the module is malformed or invalid.
 - When a vector count is larger than the bytes left could ever hold, the
   decoder reports "unexpected end of data" before looking at the first item,

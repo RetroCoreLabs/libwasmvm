@@ -115,24 +115,24 @@ size_t tbuild(const TModSpec *s, uint8_t *out, size_t cap)
 int tvalidate(const TModSpec *spec)
 {
     uint8_t buf[16384];
-    SnxwModule m;
+    WasmvmModule m;
     size_t n = tbuild(spec, buf, sizeof buf);
     int rc;
 
     if (n == 0)
     {
-        return SNXW_ERR_ARG;
+        return WASMVM_ERR_ARG;
     }
-    rc = snxw_module_decode(buf, n, &m, NULL);
-    if (rc == SNXW_OK)
+    rc = wasmvm_module_decode(buf, n, &m, NULL);
+    if (rc == WASMVM_OK)
     {
-        rc = snxw_module_validate(&m, NULL);
+        rc = wasmvm_module_validate(&m, NULL);
     }
-    snxw_module_free(&m);
+    wasmvm_module_free(&m);
     return rc;
 }
 
-int topen(TInst *t, const TModSpec *spec, const SnxwHostTable *host, const SnxwConfig *cfg)
+int topen(TInst *t, const TModSpec *spec, const WasmvmHostTable *host, const WasmvmConfig *cfg)
 {
     int rc;
 
@@ -141,51 +141,51 @@ int topen(TInst *t, const TModSpec *spec, const SnxwHostTable *host, const SnxwC
     t->size = tbuild(spec, t->bytes, sizeof t->bytes);
     if (t->size == 0)
     {
-        return SNXW_ERR_ARG;
+        return WASMVM_ERR_ARG;
     }
-    rc = snxw_module_decode(t->bytes, t->size, &t->mod, &t->err);
-    if (rc == SNXW_OK)
+    rc = wasmvm_module_decode(t->bytes, t->size, &t->mod, &t->err);
+    if (rc == WASMVM_OK)
     {
-        rc = snxw_module_validate(&t->mod, &t->err);
+        rc = wasmvm_module_validate(&t->mod, &t->err);
     }
-    if (rc == SNXW_OK)
+    if (rc == WASMVM_OK)
     {
-        rc = snxw_instance_new(&t->mod, host, cfg, &t->inst, &t->err);
+        rc = wasmvm_instance_new(&t->mod, host, cfg, &t->inst, &t->err);
     }
     return rc;
 }
 
 void tclose(TInst *t)
 {
-    snxw_instance_free(t->inst);
+    wasmvm_instance_free(t->inst);
     t->inst = NULL;
-    snxw_module_free(&t->mod);
+    wasmvm_module_free(&t->mod);
 }
 
-int tcall(SnxwInstance *inst, uint32_t func, const uint64_t *args, uint32_t argc,
+int tcall(WasmvmInstance *inst, uint32_t func, const uint64_t *args, uint32_t argc,
           uint64_t budget, uint64_t *res, uint32_t *nres, uint64_t *steps)
 {
     uint64_t count = 0;
     int st;
-    int rc = snxw_call(inst, func, args, argc);
+    int rc = wasmvm_call(inst, func, args, argc);
 
-    if (rc != SNXW_OK)
+    if (rc != WASMVM_OK)
     {
         return rc;
     }
     do
     {
-        st = snxw_run(inst, budget);
+        st = wasmvm_run(inst, budget);
         count++;
-    } while (st == SNXW_RUN_BUDGET && count < 100000000u);
+    } while (st == WASMVM_RUN_BUDGET && count < 100000000u);
     if (steps != NULL)
     {
         *steps = count;
     }
-    if (st == SNXW_RUN_DONE && res != NULL)
+    if (st == WASMVM_RUN_DONE && res != NULL)
     {
         uint32_t n = 0;
-        const uint64_t *r = snxw_results(inst, &n);
+        const uint64_t *r = wasmvm_results(inst, &n);
         uint32_t i;
 
         for (i = 0; i < n && i < 8; i++)
@@ -218,17 +218,17 @@ int tsame(const TModSpec *spec, uint32_t func, const uint64_t *args, uint32_t ar
     memset(&b.mod, 0, sizeof b.mod);
     a.inst = NULL;
     b.inst = NULL;
-    if (CHECK_EQ(topen(&a, spec, NULL, NULL), SNXW_OK) &&
-        CHECK_EQ(topen(&b, spec, NULL, NULL), SNXW_OK))
+    if (CHECK_EQ(topen(&a, spec, NULL, NULL), WASMVM_OK) &&
+        CHECK_EQ(topen(&b, spec, NULL, NULL), WASMVM_OK))
     {
         sa = tcall(a.inst, func, args, argc, UINT64_MAX, ra, &na, NULL);
         sb = tcall(b.inst, func, args, argc, 1, rb, &nb, &steps);
         CHECK_EQ(sa, sb);
         CHECK_EQ(na, nb);
-        CHECK_EQ(snxw_trap_code(a.inst), snxw_trap_code(b.inst));
+        CHECK_EQ(wasmvm_trap_code(a.inst), wasmvm_trap_code(b.inst));
         if (trap != NULL)
         {
-            *trap = snxw_trap_code(a.inst);
+            *trap = wasmvm_trap_code(a.inst);
         }
         CHECK(steps >= 1);
         for (i = 0; i < na && i < 8; i++)

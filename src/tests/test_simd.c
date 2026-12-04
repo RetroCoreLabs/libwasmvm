@@ -6,15 +6,15 @@
  * Copyright (C) 2026 RetroCore Labs
  *
  * Every run goes through tsame(): unlimited budget and budget 1 per
- * snxw_run must give the same results, so each case is also a pause and
+ * wasmvm_run must give the same results, so each case is also a pause and
  * resume test. A v128 crosses the public interface as two slots, bytes 0-7
- * first (snxw_engine.h).
+ * first (wasmvm_engine.h).
  */
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
 
-#include "snxw/snxw_engine.h"
+#include "wasmvm/wasmvm_engine.h"
 #include "test_build.h"
 #include "test_util.h"
 
@@ -23,8 +23,8 @@
 #define F32 0x7D
 #define F64 0x7C
 #define V128 0x7B
-#define DONE SNXW_RUN_DONE
-#define TRAP SNXW_RUN_TRAP
+#define DONE WASMVM_RUN_DONE
+#define TRAP WASMVM_RUN_TRAP
 
 static uint64_t g_res[8];
 static int g_trap;
@@ -138,39 +138,39 @@ static void simd_validate(void)
     s.func_count = 1;
     s.memories = TB(0x01, 0x00, 0x01);
     /* v128 params, results and locals are valid now */
-    CHECK_EQ(tvalidate(&s), SNXW_OK);
+    CHECK_EQ(tvalidate(&s), WASMVM_OK);
     f.body = TB(0x01, 0x01, V128, 0x20, 0x01, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_OK);
+    CHECK_EQ(tvalidate(&s), WASMVM_OK);
     /* reserved sub-opcode 154 (0x9A 0x01) is malformed */
     f.body = TB(0x00, 0x20, 0x00, 0xFD, 0x9A, 0x01, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_ERR_BAD_OPCODE);
+    CHECK_EQ(tvalidate(&s), WASMVM_ERR_BAD_OPCODE);
     /* i8x16.extract_lane_s with lane 16 is invalid */
     f.body = TB(0x00, 0x20, 0x00, 0xFD, 0x15, 0x10, 0x1A, 0x20, 0x00, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_ERR_INVALID);
+    CHECK_EQ(tvalidate(&s), WASMVM_ERR_INVALID);
     /* lane 15 is fine */
     f.body = TB(0x00, 0x20, 0x00, 0xFD, 0x15, 0x0F, 0x1A, 0x20, 0x00, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_OK);
+    CHECK_EQ(tvalidate(&s), WASMVM_OK);
     /* shuffle lane index 32 is invalid, 31 valid */
     f.body = TB(0x00, 0x20, 0x00, 0x20, 0x00, 0xFD, 0x0D, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
                 12, 13, 14, 32, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_ERR_INVALID);
+    CHECK_EQ(tvalidate(&s), WASMVM_ERR_INVALID);
     f.body = TB(0x00, 0x20, 0x00, 0x20, 0x00, 0xFD, 0x0D, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
                 12, 13, 14, 31, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_OK);
+    CHECK_EQ(tvalidate(&s), WASMVM_OK);
     /* v128.load with alignment 2^5 is invalid (natural is 2^4) */
     f.body = TB(0x00, 0x41, 0x00, 0xFD, 0x00, 0x05, 0x00, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_ERR_INVALID);
+    CHECK_EQ(tvalidate(&s), WASMVM_ERR_INVALID);
     f.body = TB(0x00, 0x41, 0x00, 0xFD, 0x00, 0x04, 0x00, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_OK);
+    CHECK_EQ(tvalidate(&s), WASMVM_OK);
     /* i32x4.add with an i32 operand is a type error */
     f.body = TB(0x00, 0x20, 0x00, 0x41, 0x00, 0xFD, 0xAE, 0x01, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_ERR_TYPE);
+    CHECK_EQ(tvalidate(&s), WASMVM_ERR_TYPE);
     /* untyped select and drop take v128 */
     f.body = TB(0x00, 0x20, 0x00, 0x20, 0x00, 0x41, 0x01, 0x1B, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_OK);
+    CHECK_EQ(tvalidate(&s), WASMVM_OK);
     /* typed select v128 */
     f.body = TB(0x00, 0x20, 0x00, 0x20, 0x00, 0x41, 0x01, 0x1C, 0x01, V128, 0x0B);
-    CHECK_EQ(tvalidate(&s), SNXW_OK);
+    CHECK_EQ(tvalidate(&s), WASMVM_OK);
 }
 
 static void simd_const_lanes(void)
@@ -370,7 +370,7 @@ static void simd_memory_tests(void)
     CHECK_EQ(sop(pt_i, 1, V128, op, 4, addr), DONE); /* memory is one page; still inside */
     addr[0] = 65521;
     CHECK_EQ(sop(pt_i, 1, V128, op, 4, addr), TRAP);
-    CHECK_EQ(g_trap, SNXW_TRAP_MEMORY_OOB);
+    CHECK_EQ(g_trap, WASMVM_TRAP_MEMORY_OOB);
     /* load8x8_s at 0x80: bytes 0x80.. sign extended */
     addr[0] = 0x80;
     op[1] = 0x01;
@@ -432,21 +432,21 @@ static void simd_shuffle_tests(void)
 }
 
 /* A host function taking and giving a v128: two public slots each way. */
-static int host_swap(void *user, SnxwInstance *inst, const uint64_t *args, uint64_t *results)
+static int host_swap(void *user, WasmvmInstance *inst, const uint64_t *args, uint64_t *results)
 {
     (void)user;
     (void)inst;
     results[0] = args[1];
     results[1] = args[0];
-    return SNXW_HOST_DONE;
+    return WASMVM_HOST_DONE;
 }
 
 static void simd_host_and_globals(void)
 {
     static const uint8_t vt[1] = {V128};
-    SnxwHostFunc hf[1] = {{"env", "swap", vt, 1, vt, 1, host_swap, NULL}};
-    SnxwHostGlobal hg[1] = {{"env", "g", V128, false, 0x1111, 0x2222}};
-    SnxwHostTable host = {hf, 1, hg, 1, NULL, 0};
+    WasmvmHostFunc hf[1] = {{"env", "swap", vt, 1, vt, 1, host_swap, NULL}};
+    WasmvmHostGlobal hg[1] = {{"env", "g", V128, false, 0x1111, 0x2222}};
+    WasmvmHostTable host = {hf, 1, hg, 1, NULL, 0};
     TFunc f = {1, TB(0x00, 0x23, 0x00, 0x10, 0x00, 0x0B)}; /* global.get 0; call 0 */
     TModSpec s = {0};
     TInst t;
@@ -464,16 +464,16 @@ static void simd_host_and_globals(void)
     /* a defined v128 global, initialised by v128.const */
     s.globals = TB(0x01, V128, 0x00, 0xFD, 0x0C, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
                    0x0B);
-    CHECK_EQ(topen(&t, &s, &host, NULL), SNXW_OK);
+    CHECK_EQ(topen(&t, &s, &host, NULL), WASMVM_OK);
     CHECK_EQ(tcall(t.inst, 1, NULL, 0, 1, res, &nres, NULL), DONE);
     CHECK_EQ(nres, 2u);
     CHECK_EQ(res[0], 0x2222u);
     CHECK_EQ(res[1], 0x1111u);
-    CHECK_EQ(snxw_global_get(t.inst, 1, g), SNXW_OK);
+    CHECK_EQ(wasmvm_global_get(t.inst, 1, g), WASMVM_OK);
     CHECK_EQ(g[0], 1u);
     CHECK_EQ(g[1], 2u);
     /* the v128 argument count is two slots: one slot is refused */
-    CHECK_EQ(snxw_call(t.inst, 0, res, 1), SNXW_ERR_TYPE);
+    CHECK_EQ(wasmvm_call(t.inst, 0, res, 1), WASMVM_ERR_TYPE);
     tclose(&t);
 }
 

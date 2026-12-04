@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 /* Magic "\0asm" and version 1 (spec 2.0 section 5.5.16). */
-#define SNXW_TEST_HEADER 0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00
+#define WASMVM_TEST_HEADER 0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00
 
 typedef struct
 {
@@ -20,7 +20,7 @@ typedef struct
     size_t size;
 } SampleModule;
 
-/* Every module in this table decodes with SNXW_OK. */
+/* Every module in this table decodes with WASMVM_OK. */
 extern const SampleModule g_sample_modules[];
 extern const size_t g_sample_module_count;
 
