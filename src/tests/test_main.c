@@ -6,6 +6,10 @@
  *
  * Exit code 0 when every check passed, 1 otherwise. Prints one line per
  * failed check and a total at the end.
+ *
+ * Usage: snxw_unit_tests [--results] [filter]
+ *   --results  also print one line per test that ran, "PASS name" or
+ *              "FAIL name", for the CI test report (src/tools/test_report.py).
  */
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +19,7 @@
 static int s_checks;
 static int s_failed_checks;
 static int s_test_failed;
+static int s_results;
 
 int test_check(int cond, const char *expr, const char *file, int line)
 {
@@ -47,14 +52,31 @@ static void run_table(const TestCase *table, size_t count, const char *filter, i
             (*failed)++;
             printf("FAILED %s\n", table[i].name);
         }
+        if (s_results)
+        {
+            printf("%s %s\n", s_test_failed ? "FAIL" : "PASS", table[i].name);
+        }
     }
 }
 
 int main(int argc, char **argv)
 {
-    const char *filter = (argc > 1) ? argv[1] : NULL;
+    const char *filter = NULL;
     int run = 0;
     int failed = 0;
+    int i;
+
+    for (i = 1; i < argc; i++)
+    {
+        if (strcmp(argv[i], "--results") == 0)
+        {
+            s_results = 1;
+        }
+        else
+        {
+            filter = argv[i];
+        }
+    }
 
     run_table(g_leb_tests, g_leb_test_count, filter, &run, &failed);
     run_table(g_decode_tests, g_decode_test_count, filter, &run, &failed);

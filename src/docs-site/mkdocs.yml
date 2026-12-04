@@ -1,0 +1,89 @@
+# snxwasm documentation site (GitHub Pages: retrocorelabs.github.io/snxwasm/).
+#
+# Tool: MkDocs + Material. The repository had no site generator before; its
+# documentation is hand-written guides (src/docs) plus a C API reference, and
+# MkDocs has no C extractor of its own, so the reference pages and the test
+# report are written by project scripts and MkDocs only publishes Markdown
+# (repo-standards DOCS-SITE.md section 1, rule 4).
+#
+# Shape: generated into a build folder. src/docs-site/gen_site.py copies this
+# file there and adds docs_dir and the nav; nothing generated is committed.
+#   python3 src/docs-site/gen_site.py --report <test report .md> --out <dir>
+#   mkdocs build --strict -f <dir>/mkdocs.yml -d <site dir>
+
+site_name: snxwasm
+site_description: A small WebAssembly engine library in C, resumable and isolated
+site_url: https://retrocorelabs.github.io/snxwasm/
+repo_url: https://github.com/RetroCoreLabs/snxwasm
+repo_name: RetroCoreLabs/snxwasm
+edit_uri: ""
+copyright: Copyright (C) 2026 RetroCore Labs - MIT licence
+
+theme:
+  name: material
+  logo: assets/snxwasm.svg
+  favicon: assets/snxwasm.svg
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  features:
+    - navigation.indexes
+    - navigation.path
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - toc.follow
+    - content.code.copy
+
+extra:
+  generator: false
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/RetroCoreLabs/snxwasm
+      name: snxwasm on GitHub
+
+plugins:
+  - search
+
+markdown_extensions:
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - tables
+  - attr_list
+  - md_in_html
+  - admonition
+  - footnotes
+  - def_list
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - mdx_truly_sane_lists:
+      nested_indent: 2
+
+validation:
+  links:
+    not_found: warn
+    anchors: warn

@@ -3,3 +3,4 @@ build-*/
 *.o
 *.a
 /src/build/
+__pycache__/

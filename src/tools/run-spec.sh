@@ -14,6 +14,7 @@
 #
 # Every top-level .wast of the suite is converted and run, the SIMD files
 # (simd_*.wast) included. The script prints one line per failing command,
+# one line per not-applicable command (the runner runs with -v),
 # one summary line per file, and a total.
 #
 # Exit code: 0 only when every file ran and nothing failed. 1 when anything
@@ -58,7 +59,7 @@ for wast in "$SUITE"/*.wast; do
         bad_files=$((bad_files + 1))
         continue
     fi
-    "$RUNNER" "$WORK/$name.json" >"$WORK/$name.out.txt" 2>&1
+    "$RUNNER" -v "$WORK/$name.json" >"$WORK/$name.out.txt" 2>&1
     rc=$?
     summary=$(grep "^$name.json: passed " "$WORK/$name.out.txt")
     if [ -z "$summary" ] || [ $rc -gt 1 ]; then

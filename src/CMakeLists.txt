@@ -82,6 +82,22 @@ add_test(NAME validate COMMAND snxw_unit_tests validate_)
 add_test(NAME exec COMMAND snxw_unit_tests exec_)
 add_test(NAME link COMMAND snxw_unit_tests link_)
 add_test(NAME simd COMMAND snxw_unit_tests simd_)
+add_test(NAME snx COMMAND snxw_unit_tests snx_)
+# The --results mode the CI test report reads: one "PASS name" line per test.
+add_test(NAME unit_results COMMAND snxw_unit_tests --results leb_)
+set_tests_properties(unit_results PROPERTIES PASS_REGULAR_EXPRESSION "PASS leb_")
+
+# The CI test report generator (src/tools/test_report.py) and its tests.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME test_report
+             COMMAND ${Python3_EXECUTABLE} -m unittest -v test_test_report
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tools)
+    # The docs site generator (src/docs-site/gen_site.py) and its tests.
+    add_test(NAME gen_site
+             COMMAND ${Python3_EXECUTABLE} -m unittest -v test_gen_site
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/docs-site)
+endif()
 
 # Spec test suite runner (src/tools/snxw_wast.c): not part of the library.
 add_executable(snxw_wast tools/snxw_wast.c tools/snxw_json.c)
