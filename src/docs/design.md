@@ -23,7 +23,7 @@ bytes --> decoder --> SnxwModule --> validator --> instance --> interpreter
 |-------|------|--------------|
 | Decoder (`snxw_module.c`, `snxw_sections.c`, `snxw_segments.c`, `snxw_types.c`, `snxw_leb.c`) | chapter 5 | Reads the binary format; checks every count, LEB128 number, type code, length and the section order. Keeps function bodies as byte ranges. |
 | Validator (`snxw_validate.c` module rules, `snxw_vbody.c` bodies) | chapter 3 | Index ranges, limits, constant expressions, C.refs, segments, start, exports; every instruction typed with the operand and control stacks of the spec appendix "Validation Algorithm". Builds side tables for the interpreter (below). |
-| Instance (`snxw_instance.c`) | 4.5.4 | Imports bound through the host table, memory, tables, globals, element and data segments; the start function is prepared as the first call. |
+| Instance (`snxw_instance.c`) | 4.5.4 | Imports bound through the host table (host functions and globals, or exports of other instances), memory, tables, globals, element and data segments; the start function is prepared as the first call. |
 | Interpreter (`snxw_exec.c`, numerics in `snxw_numeric.c`) | 4.3, 4.4 | Runs the validated bytes. Resumable (section 4). |
 
 Validator side tables, kept in `SnxwModule.meta` (`snxw_engine_internal.h`):
@@ -48,9 +48,15 @@ items, so a short hostile module cannot ask for gigabytes.
 - Every load and store checks `address + offset + size <= memory size`, done
   in 64-bit arithmetic so the sum cannot wrap (spec 4.4.7: an out-of-bounds
   access traps).
-- A trap (spec 4.4 "trap") ends that instance's run with a trap code. The
-  host gets a result value; the engine never calls `abort`, never uses
+- A trap (spec 4.4 "trap") ends that call with a trap code. The host gets
+  a result value; the engine never calls `abort`, never uses
   `setjmp`/`longjmp` across host code, and never touches other instances.
+  The instance keeps its store (memory, tables, globals as the trap left
+  them) and takes new calls, as the spec's store model requires.
+- Sharing between instances happens only when the host links them: a
+  `SnxwHostExport` offers a function, table, memory or global of one
+  instance as an import of another (spec 4.5.4). The import is then that
+  very object, not a copy (section 5).
 - Limits set per instance by the host: maximum memory pages (each page is
   65536 bytes), maximum value-stack depth, maximum call depth,
   maximum table size. A module that asks for more is refused at instantiation,
@@ -75,7 +81,7 @@ Rules that make this possible:
    it. The C stack depth does not depend on the program.
 3. **A fuel budget per run call.** `run(instance, fuel)` executes at most
    `fuel` instructions (one unit each; weighting bulk instructions by length
-   is open, PLAN.md section 4), then saves the
+   is open, PLAN.md section 2), then saves the
    pc and returns "budget used up". The next `run` continues at exactly that
    instruction. Fuel is checked at least at every branch back and every call,
    so a loop cannot run forever inside one slice.
@@ -114,3 +120,51 @@ How it is built (`snxw_engine_internal.h`, `snxw_exec.c`):
   unlimited budget and once with budget 1 per `snxw_run`, and compares
   status, trap code and results (`tsame` in `src/tests/test_build.c`).
 
+## 5. Linking instances (store model)
+
+The spec keeps every function, table, memory and global in one store and a
+module instance holds addresses into it (spec 4.2.3, 4.2.5). snxwasm keeps
+each object inside the instance that defined it and lets importers point at
+it:
+
+- **Function instances** (`SnxwFuncInst`, spec 4.2.6): every instance has
+  one record per function index - the owning instance and the index there.
+  `funcs[x]` is the instance's own record, or, for an import of another
+  instance's function, the exporter's record. A funcref value is a pointer
+  to such a record, so a reference keeps its meaning in any table of any
+  instance (`snxw_funcref_info` reads it).
+- **Tables, memories, globals**: `tables[x]` and `memory` point at
+  `SnxwTableInst` / `SnxwMemory` objects, `globals[x]` at a value cell;
+  each is owned by the instance that defined it. `memory.grow` and
+  `table.grow` change the shared object, so every importer sees the new
+  size.
+- **Calls across instances**: a frame records the instance that owns its
+  function (`SnxwFrame.owner`). Calling an imported function of another
+  instance, or a funcref from another instance, pushes a frame owned by that
+  instance onto the stacks of the instance the call was made on; the loop
+  then uses the owner's code, globals, tables and memory (`Hot.cur`). There
+  is still no C recursion, so budgets and parking work across instances.
+- **Import matching** follows spec 3.2.8: equal function types; tables and
+  memories by the limits rule on their current size and declared max;
+  globals by type and mutability.
+- **Failed instantiation**: when a segment traps, the segments before it
+  have already been written, also into imported tables and memories, and
+  may name functions of the failing instance (spec 4.5.4). So
+  `snxw_instance_new` returns `SNXW_ERR_TRAP` together with the instance;
+  the host keeps it while the shared objects live.
+- **Lifetime**: no reference counts. An instance must outlive every
+  instance that imported from it, and every funcref that names its
+  functions (BUGS.md, known limits).
+
+## 6. Spec test suite
+
+The official suite (github.com/WebAssembly/testsuite) is a git submodule at
+`src/external/testsuite`, pinned to commit 49b5977 (2025-09-03), whose
+top-level `.wast` files are byte for byte those of the spec repository's
+`test/core` at tag `wg-2.0`. `src/tools/run-spec.sh` converts each file
+with `wast2json` of wabt (a tool on the build machine; CI downloads the
+official 1.0.42 release and checks its sha256) and runs the command list
+with `snxw_wast` (`src/tools/snxw_wast.c`, linked with the library, not
+part of it). Every call runs with budget 1 per `snxw_run`, so pause and
+resume are checked on every command. The `spec` ctest fails on any failure,
+any file that cannot be converted or run, and when `wast2json` is missing.

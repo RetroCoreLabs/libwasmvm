@@ -5,10 +5,12 @@ SINTRAN III desktop application). sintranx runs programs stored as `.snx`
 files; a `.snx` file is a standard WebAssembly binary module with a few extra
 named custom sections.
 
-Status: the binary decoder, the validator, instantiation and a resumable
+Status: the binary decoder, the validator, instantiation (with imports of
+functions, tables, memories and globals between instances) and a resumable
 interpreter for the WebAssembly 2.0 core instructions are done, except SIMD
-(v128), which is refused for now. The official spec test suite is not run
-yet. See `src/docs/PLAN.md` and `src/docs/BUGS.md`.
+(v128), which is refused for now. The official 2.0 spec test suite runs:
+27430 commands pass and 7 fail in the 90 non-SIMD files (the 7 are listed
+in `src/docs/BUGS.md`); the SIMD files are not run. See `src/docs/PLAN.md`.
 
 ## Goals
 
@@ -19,7 +21,7 @@ yet. See `src/docs/PLAN.md` and `src/docs/BUGS.md`.
 - Each program instance is **isolated**: its own linear memory, every access
   bounds-checked, a trap ends that instance only.
 - One door to the host: imported functions that the host provides.
-- Proven by the official WebAssembly spec test suite (planned).
+- Proven by the official WebAssembly spec test suite (`ctest -R spec`).
 
 ## Build and test
 
@@ -30,6 +32,12 @@ Linux or WSL, with `gcc` (or `clang`) and `cmake`:
     cd build && ctest --output-on-failure </dev/null
 
 With address and undefined-behaviour sanitizers: add `-DSNXW_SANITIZE=ON`.
+
+The spec test suite is a git submodule (`git submodule update --init
+src/external/testsuite`) and needs `wast2json` from wabt
+(github.com/WebAssembly/wabt releases): configure with
+`-DSNXW_WAST2JSON=<path to wast2json>`, or have it on the PATH. Without it
+the `spec` test reports NOT RUN and fails.
 `./build/snxw_unit_tests <text>` runs only the tests whose name contains `<text>`.
 
 ## Documents
