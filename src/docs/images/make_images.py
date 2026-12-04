@@ -4,7 +4,7 @@
 Regenerate (from src/docs/images):  python3 make_images.py
 Needs Inkscape 1.x on the PATH and the Lato and DejaVu Sans Mono fonts installed.
 Every fact in the pictures comes from the code and documents named next to it:
-src/docs/design.md, src/docs/snx-format.md (Part B), src/docs/BUGS.md (spec run),
+src/docs/design.md, src/docs/snx-format.md (Part B),
 src/include/snxw/*.h, and sintranx src/subsys/snx/snx.c (the door, the run loop).
 """
 import os
@@ -220,17 +220,12 @@ def engine():
 
     # Facts strip
     fy = 892
-    facts = [("WebAssembly 2.0 spec test suite", "52,913 passed · 0 failed", "148 files, run 2026-12-04"),
-             ("Not applicable, never counted", "1,093 asserts", "text-format tests (BUGS.md)"),
-             ("Unit tests", "88 tests green", "also under ASan, UBSan, valgrind"),
-             ("Pause anywhere", "budget 1 = same result", "every unit test runs both ways")]
-    fw = 268
-    for i, (a, b, c) in enumerate(facts):
-        fx = 40 + i * (fw + 16)
-        s.rect(fx, fy, fw, 92, "#f8fafc", "#cbd5e1", r=14, sw=1.5)
-        s.text(fx + 16, fy + 26, a, 13.5, SUB, 700)
-        s.text(fx + 16, fy + 55, b, 19, INK, 800)
-        s.text(fx + 16, fy + 78, c, 13, SUB)
+    # No counts or dates here: they change with every run; the README badges carry the live results.
+    s.rect(40, fy, 1120, 92, "#f8fafc", "#cbd5e1", r=14, sw=1.5)
+    s.text(60, fy + 26, "HOW IT IS TESTED", 13.5, SUB, 700)
+    s.text(60, fy + 56, "Official WebAssembly spec suite · unit tests · sanitizers · valgrind", 19, INK, 800)
+    s.text(60, fy + 79, "Live results: see the badges at the top of the README. "
+           "Every unit test also runs with budget 1 per run and must give the same result.", 13.5, SUB)
     s.save("engine-architecture")
 
 

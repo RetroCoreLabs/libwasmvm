@@ -146,19 +146,7 @@
 <text x="1020" y="794" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">answer comes later</text>
 <text x="966" y="820" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="800" fill="#14532d" text-anchor="start">TRAP</text>
 <text x="1020" y="820" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="start">stop this call</text>
-<rect x="40" y="892" width="268" height="92" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" fill-opacity="1.0"/>
-<text x="56" y="918" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#475569" text-anchor="start">WebAssembly 2.0 spec test suite</text>
-<text x="56" y="947" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="800" fill="#0f172a" text-anchor="start">52,913 passed · 0 failed</text>
-<text x="56" y="970" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">148 files, run 2026-12-04</text>
-<rect x="324" y="892" width="268" height="92" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" fill-opacity="1.0"/>
-<text x="340" y="918" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#475569" text-anchor="start">Not applicable, never counted</text>
-<text x="340" y="947" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="800" fill="#0f172a" text-anchor="start">1,093 asserts</text>
-<text x="340" y="970" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">text-format tests (BUGS.md)</text>
-<rect x="608" y="892" width="268" height="92" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" fill-opacity="1.0"/>
-<text x="624" y="918" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#475569" text-anchor="start">Unit tests</text>
-<text x="624" y="947" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="800" fill="#0f172a" text-anchor="start">88 tests green</text>
-<text x="624" y="970" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">also under ASan, UBSan, valgrind</text>
-<rect x="892" y="892" width="268" height="92" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" fill-opacity="1.0"/>
-<text x="908" y="918" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#475569" text-anchor="start">Pause anywhere</text>
-<text x="908" y="947" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="800" fill="#0f172a" text-anchor="start">budget 1 = same result</text>
-<text x="908" y="970" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#475569" text-anchor="start">every unit test runs both ways</text></svg>
+<rect x="40" y="892" width="1120" height="92" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" fill-opacity="1.0"/>
+<text x="60" y="918" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#475569" text-anchor="start">HOW IT IS TESTED</text>
+<text x="60" y="948" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="19" font-weight="800" fill="#0f172a" text-anchor="start">Official WebAssembly spec suite · unit tests · sanitizers · valgrind</text>
+<text x="60" y="971" font-family="Lato, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#475569" text-anchor="start">Live results: see the badges at the top of the README. Every unit test also runs with budget 1 per run and must give the same result.</text></svg>
