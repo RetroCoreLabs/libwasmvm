@@ -459,19 +459,19 @@ them until then.
 
 ### Decided by the owner, 2026-12-04
 
-- **Sections (B.1, B.2):** every sintranx part is a custom section named , placed
-  right after the file header.  is REQUIRED in every .snx; a loader refuses a file
-  whose version is newer than it knows, with a clear message. Unknown  sections are skipped.
+- **Sections (B.1, B.2):** every sintranx part is a custom section named `snx.<name>`, placed
+  right after the file header. `snx.version` is REQUIRED in every .snx; a loader refuses a file
+  whose version is newer than it knows, with a clear message. Unknown `snx.` sections are skipped.
 - **The door (B.3):** the argument block is the ND-500 monitor call block a PLANC program already
   builds: a count, then the addresses of the arguments, all offsets in the program's linear memory,
   stored in ND-500 byte order (big-endian), served by ndmonlib's ND-500 parameter path. If this
   hurts other languages or costs real overhead, a new .snx block behind a facade comes instead.
   Module and field name and the exact function type are still to be written down here.
-- **Start (B.4):** the program exports a function  and its memory as  (what clang
+- **Start (B.4):** the program exports a function `_start` and its memory as `memory` (what clang
   and wasi-sdk produce by default). The exit status goes through SINTRAN's exit-program call.
-- **Name (B.7):** an  section with the program name, source language and compiler version.
+- **Name (B.7):** an `snx.name` section with the program name, source language and compiler version.
 - **Needs (B.5):** left out for now (the engine refuses an unknown call by name when it is made).
-- **Debug (B.8):** standard DWARF in the  custom sections.
+- **Debug (B.8):** standard DWARF in the `.debug_*` custom sections.
 - Still open: B.6 limits, and the door's names and status values.
 
 ## B.1 General rules (proposal)
